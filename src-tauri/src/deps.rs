@@ -1898,6 +1898,10 @@ mod tests {
     }
     #[test]
     #[ignore = "Private subprocess fixture; invoked only by the standard handle tests"]
+    #[allow(
+        clippy::zombie_processes,
+        reason = "the process it starts must outlive it, as the ADB server outlives `adb`"
+    )]
     fn standard_handle_subprocess_fixture() {
         match std::env::var("CUEREVIEW_HANDLE_FIXTURE").as_deref() {
             Ok("keep") => keep_standard_handles_from_descendants(),
