@@ -4443,12 +4443,24 @@ mod tests {
     fn actual_device_is_listed_while_adb_starts_its_server() {
         let serial = std::env::var("CUEREVIEW_TEST_DEVICE")
             .expect("CUEREVIEW_TEST_DEVICE names an authorized device's serial");
+        // The server this test starts outlives it, as in `cue`.
+        deps::keep_standard_handles_from_descendants();
         let stopped = deps::command("adb")
             .expect("adb is installed")
             .arg("kill-server")
             .output()
             .expect("adb kill-server runs");
         assert!(stopped.status.success(), "adb kill-server: {stopped:?}");
+        // The stopped server holds its port for about 2 s more; a client
+        // that reaches it meanwhile fails with "connection reset".
+        let stopping = Instant::now();
+        while std::net::TcpStream::connect(("127.0.0.1", 5037)).is_ok() {
+            assert!(
+                stopping.elapsed() < Duration::from_secs(15),
+                "the ADB server did not stop"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
         let started = Instant::now();
         let listed = sources().expect("sources");
         let took = started.elapsed();

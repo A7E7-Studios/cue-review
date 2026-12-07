@@ -14,10 +14,17 @@ On the owner's PC, starting the ADB server takes 5.3–5.5 s, and the app killed
 after 5 s, which ended the half-started server too. Every refresh started over, so the headset
 appeared only when something else had already started an ADB server.
 
+Once the start was allowed to finish, a second problem showed: the ADB server inherits the output
+of whatever started it and outlives it, so a program reading `cue sources` through a pipe waited
+until the server ended, that is, indefinitely.
+
 ## What changes
 
 - Listing devices waits up to 30 s for `adb devices -l`, so a server start finishes and the device
   is listed: scenario "A device is connected before any ADB server runs".
+- The app and `cue` keep their standard handles from the processes their children start, so the
+  ADB server no longer holds `cue`'s output: scenario "An agent lists sources while no ADB server
+  runs".
 
 ## Settled questions
 
@@ -33,6 +40,9 @@ appeared only when something else had already started an ADB server.
 - 30 s, about five times the measured start, leaves room for slower PCs. An ADB that never answers
   now holds the whole source list, displays and windows included, for up to 30 s instead of 5 s,
   because one call lists them all.
+- Both binaries drop the inheritable flag of their standard handles at start, not only `cue`: the
+  app started from the Start menu has none, but started from a terminal it would leak that
+  terminal's handles the same way. Children given the handles explicitly still get them.
 - After a cold start, the first listing still takes as long as the server's start (about 5.3 s
   here) before any source appears, as it took 5 s before. Listing displays apart from devices
   would show them at once; that is left for a later change.
