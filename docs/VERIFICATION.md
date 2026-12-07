@@ -96,6 +96,7 @@ Run each with `cargo test --manifest-path src-tauri/Cargo.toml --lib NAME -- --i
 | `capture::tests::actual_final_video_validation_rejects_incomplete_output` | FFmpeg | no |
 | `capture::tests::actual_ffmpeg_recording_startup_flushes_static_and_moving_video` | FFmpeg/ffprobe: real generated video, production recording arguments and startup check, followed by frame probing and full decode | no |
 | `capture::tests::actual_ffmpeg_recording_failed_start_reaps_processes` | FFmpeg: a stalled generated input and an invalid filter return startup errors and close the owned child pipes | no |
+| `capture::tests::actual_device_is_listed_while_adb_starts_its_server` | adb and the authorized device `CUEREVIEW_TEST_DEVICE` names: stops the ADB server, lists the sources, and expects the device available and a server left running | no |
 | `capture::tests::actual_device_finalize_keeps_frames_after_a_turn` | FFmpeg: a synthetic device recording that changes frame size twice keeps each second at its time, to the frame, letterboxed | no |
 | `capture::tests::actual_size_optimized_finalization_preserves_timeline`, `actual_quest_metadata_extent_covers_retained_packet_extents` | Existing recordings named by environment variables | no |
 | `preview::tests::actual_continuous_preview` | A real display, window, camera or authorized device | yes |
