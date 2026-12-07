@@ -70,6 +70,29 @@ record right beside it.
 - **PROOF** test: src/App.test.tsx::recording and processing starts a new recording with the display and microphone chosen in the recording bar
 - **PROOF** desk: open
 
+### Requirement: A picker's help stays in its choice's row
+The app SHALL show the help of the chosen source or microphone, why it is unavailable and what to
+do, in that choice's own row of the picker, under its name, and SHALL open the picker with that row
+in view, because help drawn apart from its row meets whatever row a scrolling list cuts off and
+hides that source's name.
+
+#### Scenario: Opening the picker on a source that waits for a device
+- **GIVEN** a new recording with displays, many windows, "Android / Quest — waiting for device"
+  chosen and a webcam listed after it, in a window too short for the whole list
+- **WHEN** the reviewer opens the source picker
+- **THEN** the chosen source's row shows its name, "Unavailable" and its help under them, wholly
+  in view
+- **AND** the webcam's row starts below that row, its name readable, and no help is drawn outside
+  a row
+- **PROOF** test: src/workspace/CaptureControls.test.tsx::CaptureControls keeps the help of the chosen source in its own row, never between the sources under it
+- **PROOF** desk: open
+
+#### Scenario: Opening the picker on a microphone that is gone
+- **GIVEN** the chosen microphone is no longer connected
+- **WHEN** the reviewer opens the microphone picker
+- **THEN** the row "Previously selected microphone · unavailable" shows its help under its name
+- **PROOF** test: src/workspace/CaptureControls.test.tsx::CaptureControls lists No microphone, the unavailable previous choice and the mute option
+
 ### Requirement: Record more uses the bar
 The app SHALL show the recording bar in review in its own row under the playback controls, with
 Record more and the same source and microphone pickers as a new recording, which set the next
