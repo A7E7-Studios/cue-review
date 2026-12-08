@@ -1401,7 +1401,6 @@ fn idle_status(runtime: &Runtime) -> RecordingStatus {
     }
 }
 pub fn run() {
-    deps::keep_standard_handles_from_descendants();
     tauri::Builder::default()
         .setup(|app| {
             deps::set_resource_dir(app.path().resource_dir()?);

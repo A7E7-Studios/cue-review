@@ -4443,8 +4443,6 @@ mod tests {
     fn actual_device_is_listed_while_adb_starts_its_server() {
         let serial = std::env::var("CUEREVIEW_TEST_DEVICE")
             .expect("CUEREVIEW_TEST_DEVICE names an authorized device's serial");
-        // The server this test starts outlives it, as in `cue`.
-        deps::keep_standard_handles_from_descendants();
         let stopped = deps::command("adb")
             .expect("adb is installed")
             .arg("kill-server")

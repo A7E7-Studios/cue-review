@@ -3,8 +3,6 @@ title: Device discovery
 code:
   - src-tauri/src/capture.rs
   - src-tauri/src/deps.rs
-  - src-tauri/src/bin/cue.rs
-  - src-tauri/src/lib.rs
 ---
 # Device discovery
 
@@ -40,5 +38,5 @@ its output until the server ended.
 - **WHEN** an agent runs `cue sources` and reads its output through a pipe
 - **THEN** the output ends when `cue sources` ends
 - **AND** the ADB server it started keeps running
-- **PROOF** test: src-tauri/src/deps.rs::tests::a_process_started_by_a_child_does_not_hold_our_output_open
+- **PROOF** test: src-tauri/src/deps.rs::tests::a_process_a_tool_starts_does_not_hold_our_output_open
 - **PROOF** desk: open

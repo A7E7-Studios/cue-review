@@ -143,7 +143,6 @@ fn execute(store: &Store, command: Command) -> Result<(), String> {
     }
 }
 fn main() {
-    deps::keep_standard_handles_from_descendants();
     if let Err(e) = run() {
         eprintln!("{e}");
         std::process::exit(1);
