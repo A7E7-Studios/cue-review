@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fireEvent, userEvent, waitFor, within } from 'storybook/test';
 import App from '../App';
+import type { ToneContext } from '../app/deviceLinkSounds';
 import type { Platform } from '../chrome/windowApi';
 import { configureScenario } from './backend.fixture';
 import type { Scenario as FixtureScenario } from './backend.fixture';
@@ -11,22 +12,28 @@ import { TrafficLights, usePlatformAttribute } from './Sidebar.stories';
 // do nothing outside the desktop app. macOS draws stand-in traffic lights where the native
 // ones sit. Use the viewport toolbar for 1280 × 820, 900 × 650 and the 520 × 320 compact recorder.
 
-type Scenario = 'fresh' | 'recording' | 'recording-take' | 'processing' | 'takes' | 'window-closed' | 'unavailable' | 'setup' | 'compact' | 'camera-sources' | 'camera-blocked' | 'camera-no-frame' | 'camera-no-viewer';
+type Scenario = 'fresh' | 'recording' | 'video-lost' | 'recording-take' | 'processing' | 'takes' | 'window-closed' | 'unavailable' | 'setup' | 'compact' | 'camera-sources' | 'camera-blocked' | 'camera-no-frame' | 'camera-no-viewer';
 const FIXTURE: Record<Scenario, FixtureScenario> = {
-  fresh: 'fresh', recording: 'recording', 'recording-take': 'recording-take', processing: 'processing',
+  fresh: 'fresh', recording: 'recording', 'video-lost': 'video-lost', 'recording-take': 'recording-take', processing: 'processing',
   takes: 'takes', 'window-closed': 'window-closed', unavailable: 'unavailable', setup: 'setup', compact: 'recording-take',
   'camera-sources': 'camera-sources', 'camera-blocked': 'camera-blocked',
   'camera-no-frame': 'camera-no-frame', 'camera-no-viewer': 'camera-no-viewer',
 };
-const SCENARIOS: Scenario[] = ['fresh', 'recording', 'recording-take', 'processing', 'takes', 'window-closed', 'unavailable', 'setup', 'compact', 'camera-sources', 'camera-blocked', 'camera-no-frame', 'camera-no-viewer'];
+const SCENARIOS: Scenario[] = ['fresh', 'recording', 'video-lost', 'recording-take', 'processing', 'takes', 'window-closed', 'unavailable', 'setup', 'compact', 'camera-sources', 'camera-blocked', 'camera-no-frame', 'camera-no-viewer'];
 interface Args { scenario: Scenario; platform: Platform }
+/** An audio context that plays nothing: the workshop never sounds the device sounds or the alarm. */
+const silent = (): ToneContext => ({
+  currentTime: 0, state: 'running', destination: {} as AudioNode, resume: async () => {}, close: async () => {},
+  createOscillator: () => ({ type: 'sine', frequency: { setValueAtTime() {} }, connect() {}, start() {}, stop() {} }) as unknown as OscillatorNode,
+  createGain: () => ({ gain: { setValueAtTime() {}, linearRampToValueAtTime() {} }, connect() {} }) as unknown as GainNode,
+});
 
 function Workspace({ scenario, platform }: Args) {
   usePlatformAttribute(platform);
   useState(() => { configureScenario(FIXTURE[scenario]); return true; });
   return <div style={{ position: 'relative' }}>
     {platform === 'macos' && <TrafficLights/>}
-    <App platform={platform}/>
+    <App platform={platform} toneContext={silent}/>
   </div>;
 }
 
@@ -67,6 +74,17 @@ const enterCompact: Story['play'] = async ({ canvasElement }) => {
   await expect(await canvas.findByRole('button', { name: 'Expand' })).toBeVisible();
   await expect(canvas.getByRole('button', { name: 'Stop' })).toBeVisible();
 };
+// The recorded Quest's video stays lost: the alarm banner shows 3 s after the app sees it, over the preview.
+const videoLost: Story['play'] = async ({ canvasElement }) => {
+  const canvas = within(canvasElement);
+  const alarm = await canvas.findByRole('alert', {}, { timeout: 6000 });
+  await expect(alarm).toHaveTextContent('Quest 3 video lost since 08:52 · recording microphone only');
+  await expect(within(alarm).getByRole('button', { name: 'Dismiss alarm' })).toBeVisible();
+};
+const videoLostCompact: Story['play'] = async context => {
+  await enterCompact(context);
+  await videoLost(context);
+};
 const compact = { viewport: { value: 'compact', isRotated: false } };
 const dark = { theme: 'dark' };
 
@@ -88,6 +106,9 @@ export const WindowsFresh: Story = {};
 export const WindowsFreshDark: Story = { globals: dark };
 export const WindowsRecording: Story = { args: { scenario: 'recording' } };
 export const WindowsRecordingDark: Story = { args: { scenario: 'recording' }, globals: dark };
+export const WindowsVideoLost: Story = { args: { scenario: 'video-lost' }, play: videoLost };
+export const WindowsVideoLostDark: Story = { args: { scenario: 'video-lost' }, globals: dark, play: videoLost };
+export const WindowsVideoLostCompact: Story = { args: { scenario: 'video-lost' }, globals: compact, play: videoLostCompact };
 export const WindowsRecordingTakeTwo: Story = { args: { scenario: 'recording-take' } };
 export const WindowsRecordingTakeTwoDark: Story = { args: { scenario: 'recording-take' }, globals: dark };
 export const WindowsProcessing: Story = { args: { scenario: 'processing' } };

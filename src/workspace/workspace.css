@@ -109,6 +109,28 @@
 }
 .cr-preview-error > span { flex: 1; min-width: 0; }
 .cr-preview-error .cr-pill { --cr-bg: var(--color-button); --cr-bg-hover: var(--color-pill); --cr-fg: var(--color-text); box-shadow: var(--shadow-button); }
+/* A recorded device's lost video: across the top of the preview, above the compact dock in compact mode. The alarm red
+   with white text, a ring pulsing out of it until Dismiss; still under reduced motion. */
+.cr-video-alarm {
+  position: absolute; top: 10px; left: 10px; right: 10px; z-index: 1; box-sizing: border-box; margin: 0;
+  display: flex; align-items: center; gap: 10px; padding: 7px 7px 7px 12px; border-radius: 8px;
+  background: var(--color-alarm); color: var(--color-on-alarm); font-size: var(--font-size-control); line-height: 1.4;
+  animation: cr-video-alarm-pulse 1.2s var(--ease-out) infinite;
+}
+.cr-video-alarm[data-dismissed] { animation: none; }
+.cr-video-alarm > svg { flex: none; width: 18px; height: 18px; }
+.cr-video-alarm > p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.cr-video-alarm strong { font-weight: var(--font-weight-strong); }
+.cr-video-alarm .cr-btn {
+  --cr-bg: rgba(255, 255, 255, .18); --cr-bg-hover: rgba(0, 0, 0, .22); --cr-fg: var(--color-on-alarm);
+  height: 28px; padding: 0 12px; border-radius: var(--radius-pill); font-weight: var(--font-weight-strong);
+}
+.cr-video-alarm .cr-btn:focus-visible { outline-color: var(--color-on-alarm); }
+@keyframes cr-video-alarm-pulse {
+  from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-record) 75%, transparent); }
+  to { box-shadow: 0 0 0 10px color-mix(in srgb, var(--color-record) 0%, transparent); }
+}
+.app-compact .cr-video-alarm { position: static; flex: none; }
 .cr-live-badge {
   position: absolute; top: 10px; left: 10px; max-width: calc(100% - 20px); height: 26px; box-sizing: border-box;
   display: inline-flex; align-items: center; gap: 7px; padding: 0 11px 0 9px; border-radius: var(--radius-pill);

@@ -166,6 +166,9 @@
   --color-record: #E5484D;
   --color-stop: #D7333A;
   --color-on-stop: #FFFFFF;
+  /* The lost device video's alarm banner, in both themes: white on it is 6.6:1. */
+  --color-alarm: #B42318;
+  --color-on-alarm: #FFFFFF;
   --color-live: #FF6369;
   --color-status-recording: #FDECEC;
   --color-status-recording-text: #B42318;

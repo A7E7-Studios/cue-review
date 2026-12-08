@@ -15,10 +15,11 @@ code:
 
 ## Purpose
 
-An Android phone or a Quest that drops off USB in the middle of a recording does not end the
-recording. The take keeps the microphone, picks the device up again as soon as it is back, and
-shows the missing seconds as black. The reviewer hears when the device goes and when it returns,
-and the finished session says how much device video is missing.
+An Android phone or a Quest that drops off USB, or stops sending frames, in the middle of a
+recording does not end the recording. The take keeps the microphone, picks the device up again as
+soon as it is back, and shows the missing seconds as black. The reviewer hears when the device
+goes and when it returns, an alarm sounds for as long as the video stays lost, and the finished
+session says how much device video is missing.
 
 ## Requirements
 
@@ -37,11 +38,32 @@ review.
 - **PROOF** test: scripts/verify-device-reconnect.cjs
 - **PROOF** headset: open
 
+#### Scenario: The ADB server stopped while the device was away
+- **GIVEN** a take records a device, and the ADB server stops while the device is gone
+- **WHEN** the device is back, and the ADB server takes longer than 5 s to start again
+- **THEN** device video resumes in the same take
+- **PROOF** test: src-tauri/src/device_link.rs::tests::asks_adb_long_enough_for_its_server_to_start
+- **PROOF** desk: open
+
 #### Scenario: The device is not back before Stop
 - **GIVEN** a take records a device that dropped off USB
 - **WHEN** the reviewer stops the take before the device is back
 - **THEN** the take is ready, with device video up to the drop and the microphone to the end
 - **PROOF** test: src-tauri/src/device_link.rs::tests::actual_device_segments_black_out_the_gaps
+
+### Requirement: A device that stops sending frames is recorded again
+The app SHALL treat a device take whose capture delivers no new frame for 5 s as a drop, and end
+that capture and record the device again, on Windows, because a stalled stream records a frozen
+frame that looks like a screen where nothing happened, and nothing else tells the reviewer.
+
+#### Scenario: The device stops sending frames
+- **GIVEN** a take records a device on Windows
+- **WHEN** no new frame arrives from it for 5 s while its capture still runs
+- **THEN** the dock says it is reconnecting and the PC sounds as after a drop
+- **AND** device video resumes once the device sends frames again, black in between
+- **PROOF** test: src-tauri/src/device_link.rs::tests::a_device_without_new_frames_is_recorded_again
+- **PROOF** test: src-tauri/src/device_link.rs::tests::frames_are_counted_from_the_fps_lines
+- **PROOF** headset: open
 
 ### Requirement: The missing seconds are black
 The app SHALL show black frames for the time the device was gone, with each recorded stretch of
@@ -72,6 +94,33 @@ look at the PC.
 - **PROOF** test: scripts/verify-device-reconnect.cjs
 - **PROOF** desk: open
 - **PROOF** headset: open
+
+### Requirement: An alarm sounds while the device video stays lost
+The app SHALL, while a device take has had no device video for more than 3 s, sound an alarm on
+the PC every 3 s, show a red banner over the preview that says since when the video is lost and
+that the microphone still records, and flash the app's taskbar button, until device video resumes
+or the reviewer dismisses it, because a reviewer in a headset does not look at the PC and would
+otherwise record on without video until Stop.
+
+#### Scenario: The device video is lost for longer than a moment
+- **GIVEN** a take records a Quest 3 with a microphone
+- **WHEN** its video is lost at 08:52 on the take's timer and is not back 3 s later
+- **THEN** the PC sounds the alarm every 3 s, the app's taskbar button flashes, and a red banner over the preview reads "Quest 3 video lost since 08:52 · recording microphone only"
+- **AND** once device video resumes, the alarm, the flash and the banner stop
+- **PROOF** test: src/app/deviceVideoAlarm.test.ts::device video alarm sounds every 3 s from 3 s after the loss until the video is back
+- **PROOF** test: src/workspace/DeviceVideoAlarm.test.tsx::DeviceVideoAlarm says since when the video is lost
+- **PROOF** test: src/App.test.tsx::local setup recovery and request races alarms while a device's video stays lost and stops when it is back
+- **PROOF** desk: open
+- **PROOF** headset: open
+
+#### Scenario: The reviewer dismisses the alarm
+- **GIVEN** the alarm sounds for a device's lost video
+- **WHEN** the reviewer clicks Dismiss on the banner
+- **THEN** the alarm and the flash stop, and the banner stays until device video resumes
+- **AND** a later loss in the same take alarms again
+- **PROOF** test: src/app/deviceVideoAlarm.test.ts::device video alarm stays silent after Dismiss until the next loss
+- **PROOF** test: src/App.test.tsx::local setup recovery and request races alarms while a device's video stays lost and stops when it is back
+- **PROOF** desk: open
 
 ### Requirement: The session says how much device video is missing
 The app SHALL keep a device take with gaps ready, not failed, and say in the session how many

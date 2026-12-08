@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
     projects: vi.fn(), sessions: vi.fn(), session: vi.fn(), transcript: vi.fn(), markers: vi.fn(), addMarker: vi.fn(), setup: vi.fn(), status: vi.fn(),
     sources: vi.fn(), microphones: vi.fn(), preview: vi.fn(), stopPreview: vi.fn(), createProject: vi.fn(), renameProject: vi.fn(), renameSession: vi.fn(),
     moveSession: vi.fn(), reorderProjects: vi.fn(), deleteProject: vi.fn(), deleteSession: vi.fn(), start: vi.fn(), stop: vi.fn(), recordMore: vi.fn(),
-    handoff: vi.fn(), openFolder: vi.fn(), mute: vi.fn(), retry: vi.fn(), installTranscription: vi.fn(), languages: vi.fn(), languageModels: vi.fn(), downloadLanguageModels: vi.fn(), getSpeechDevice: vi.fn(), testSpeechDevices: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(),
+    handoff: vi.fn(), openFolder: vi.fn(), mute: vi.fn(), attention: vi.fn(), retry: vi.fn(), installTranscription: vi.fn(), languages: vi.fn(), languageModels: vi.fn(), downloadLanguageModels: vi.fn(), getSpeechDevice: vi.fn(), testSpeechDevices: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(),
   },
   windowApi: {
     minimize: vi.fn(), toggleMaximize: vi.fn(), isMaximized: vi.fn(), onResized: vi.fn(), close: vi.fn(), startDragging: vi.fn(),
@@ -64,7 +64,7 @@ beforeEach(() => {
   backend.stop.mockImplementation(async () => { const next = { ...sessions.find(item => item.id === 's2')!, status: 'processing' as const }; sessions = sessions.map(item => item.id === next.id ? next : item); status = { state: 'processing', sessionId: next.id }; return next; });
   backend.recordMore.mockRejectedValue('Record more is not set up in this test.');
   backend.handoff.mockResolvedValue('Review local session s1. Transcript and frame instructions.');
-  backend.openFolder.mockResolvedValue(undefined); backend.mute.mockResolvedValue(undefined); backend.retry.mockResolvedValue(undefined); backend.installTranscription.mockResolvedValue(undefined);
+  backend.openFolder.mockResolvedValue(undefined); backend.mute.mockResolvedValue(undefined); backend.attention.mockResolvedValue(undefined); backend.retry.mockResolvedValue(undefined); backend.installTranscription.mockResolvedValue(undefined);
   backend.settings.mockResolvedValue({});
   backend.saveSettings.mockImplementation(async (next: object) => ({ ...next }));
   for (const name of ['minimize', 'toggleMaximize', 'close', 'startDragging', 'setSize', 'setMinSize', 'setAlwaysOnTop', 'setTheme', 'setBackgroundColor'] as const) windowApi[name].mockResolvedValue(undefined);
@@ -2098,6 +2098,54 @@ describe('local setup recovery and request races', () => {
     expect(backend.preview).toHaveBeenCalledTimes(started + 1);
     expect(screen.queryByText(/Preview stream ended/)).not.toBeInTheDocument();
   });
+  it("alarms while a device's video stays lost and stops when it is back", async () => {
+    const wait = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); });
+    // The sounds play on this context; each tone is one oscillator.
+    let tones = 0;
+    const toneContext = () => ({
+      currentTime: 0, state: 'running', destination: {} as AudioNode, resume: async () => {}, close: async () => {},
+      createOscillator: () => { tones++; return { type: 'sine', frequency: { setValueAtTime: () => {} }, connect: () => {}, start: () => {}, stop: () => {} } as unknown as OscillatorNode; },
+      createGain: () => ({ gain: { setValueAtTime: () => {}, linearRampToValueAtTime: () => {} }, connect: () => {} }) as unknown as GainNode,
+    });
+    const user = await ready({ platform: 'windows', toneContext }); await user.click(screen.getByRole('button', { name: 'Display 1' })); await chooseSource(user, 'Quest USB');
+    await screen.findByRole('img', { name: 'Live preview of Quest USB' });
+    await user.click(screen.getByRole('button', { name: NAMES.record })); await screen.findByRole('button', { name: NAMES.stop });
+    status = { ...status, device: 'connected' }; await poll();
+    status = { ...status, device: 'reconnecting', deviceLostAtMs: 532_400 }; await poll();
+    // Not at once: a drop that is back within 3 s only plays the lost sound's two tones.
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(backend.attention).not.toHaveBeenCalled();
+    expect(tones).toBe(2);
+    await wait(3000);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Quest USB video lost since 08:52 · recording microphone only');
+    expect(within(screen.getByRole('region', { name: NAMES.capturePreview })).getByRole('alert')).toBe(alert);
+    expect(screen.queryByText('Live · Quest USB')).not.toBeInTheDocument();
+    expect(backend.attention).toHaveBeenLastCalledWith(true);
+    // The siren's four tones.
+    expect(tones).toBe(6);
+    // Dismiss silences it and stops the flash; the banner stays while the video is lost.
+    await user.click(screen.getByRole('button', { name: NAMES.dismissAlarm }));
+    expect(backend.attention).toHaveBeenLastCalledWith(false);
+    await wait(3200);
+    expect(tones).toBe(6);
+    expect(screen.getByRole('alert')).toHaveTextContent('Quest USB video lost since 08:52');
+    expect(screen.queryByRole('button', { name: NAMES.dismissAlarm })).not.toBeInTheDocument();
+    // The video is back: the banner goes and the Live badge returns.
+    status = { ...status, device: 'connected', deviceLostAtMs: undefined }; await poll();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText('Live · Quest USB')).toBeVisible();
+    // A later loss alarms again, and its flash stops when the video is back.
+    status = { ...status, device: 'reconnecting', deviceLostAtMs: 600_000 }; await poll();
+    await wait(3000);
+    expect(await screen.findByRole('button', { name: NAMES.dismissAlarm })).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent('since 10:00');
+    expect(backend.attention).toHaveBeenLastCalledWith(true);
+    status = { ...status, device: 'connected', deviceLostAtMs: undefined }; await poll();
+    expect(backend.attention).toHaveBeenLastCalledWith(false);
+    expect(backend.attention).toHaveBeenCalledTimes(4);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  }, 20_000);
   it('does not let an old session response replace a newly prepared recording', async () => {
     let resolveOld!: (value: Session) => void; backend.session.mockImplementationOnce(() => new Promise<Session>(resolve => { resolveOld = resolve; }));
     const user = await ready(); await open(user);

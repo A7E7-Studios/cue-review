@@ -1,6 +1,7 @@
 // Attended: records an authorized Android or Quest device in an owned, isolated desktop app while a
 // person pulls its USB cable and plugs it back in. Records the device and the default microphone,
-// and plays the app's drop and return sounds through the PC's speakers.
+// and plays the app's drop and return sounds, and its alarm once the cable stays out past 3 s,
+// through the PC's speakers.
 // CUEREVIEW_TEST_DEVICE=<adb serial> node scripts/verify-device-reconnect.cjs [--manual]
 // Controls are found by the accessible names in src/workspace/types.ts (NAMES).
 const { chromium } = require('playwright');
@@ -117,7 +118,7 @@ function brightest(video, seconds) {
       await page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ timeout: 30000 });
     }
     result.sessionId = (await invoke('get_recording_status')).sessionId;
-    say(MANUAL ? 'Recording started.' : 'RECORDING. Pull the device\'s USB cable now.');
+    say(MANUAL ? 'Recording started.' : 'RECORDING. Pull the device\'s USB cable now, and keep it out at least 5 s.');
     // Follows the device until the take stops (manual) or until it has dropped and come back.
     let last = 'connected', shotWhileGone = false;
     const began = Date.now();
@@ -140,6 +141,18 @@ function brightest(video, seconds) {
           (result.checks.previewAfterReturn ??= []).push(back);
           say(back ? 'Preview is live again.' : 'Preview did not come back within 20 s.');
           await page.screenshot({ path: path.join(output, 'reconnected.png') });
+        }
+      }
+      // The alarm banner over the preview, 3 s after the drop if the device is not back by then.
+      const gone = last === 'reconnecting' && result.timeline.findLast(item => item.device);
+      if (gone && gone.alarmAfterMs === undefined) {
+        const banner = page.getByRole('alert').filter({ hasText: /video lost/ });
+        if (await banner.isVisible()) {
+          gone.alarmAfterMs = status.elapsedMs - gone.elapsedMs;
+          gone.lostAtMs = status.deviceLostAtMs;
+          gone.banner = (await banner.innerText()).replace(/\s+/g, ' ');
+          say(`Alarm banner ${(gone.alarmAfterMs / 1000).toFixed(1)} s after the drop: ${gone.banner}`);
+          if (!fs.existsSync(path.join(output, 'video-lost.png'))) await page.screenshot({ path: path.join(output, 'video-lost.png') });
         }
       }
       if (status.error) result.timeline.push({ error: status.error, elapsedMs: status.elapsedMs });
@@ -168,6 +181,16 @@ function brightest(video, seconds) {
     assert(session.status === 'ready', `The session is not ready: ${session.status} ${session.error ?? ''}`);
     const drops = result.timeline.filter(item => item.device === 'reconnecting').length;
     assert((session.deviceGaps?.length ?? 0) === drops, `Expected ${drops} gap(s): ${JSON.stringify(session.deviceGaps)}`);
+    // Every drop that lasted past 4.5 s raised the alarm banner by then; a shorter one need not.
+    const devices = result.timeline.filter(item => item.device);
+    result.checks.alarms = devices.flatMap((item, index) => {
+      const back = devices[index + 1];
+      if (item.device !== 'reconnecting' || !back) return [];
+      return [{ goneMs: back.elapsedMs - item.elapsedMs, alarmAfterMs: item.alarmAfterMs, lostAtMs: item.lostAtMs, banner: item.banner }];
+    });
+    for (const alarm of result.checks.alarms) {
+      if (alarm.goneMs >= 4500) assert(alarm.alarmAfterMs !== undefined && alarm.alarmAfterMs < 4500, `No alarm banner within 4.5 s of a drop: ${JSON.stringify(alarm)}`);
+    }
     const timing = JSON.parse(fs.readFileSync(path.join(session.folderPath, 'capture-timing.json'), 'utf8'));
     result.checks.timing = timing;
     const video = session.videoPath;

@@ -3,13 +3,17 @@
 //! scrcpy ends when its device drops off USB. A [`DeviceLink`] watches the
 //! running scrcpy and, once it has ended, asks ADB about the device until it
 //! is back, then starts scrcpy again into the next segment
-//! (`native-video.<n>.mkv`, `capture.<n>.log`), until the take stops. Each
-//! segment is anchored on the take's clock by its first decoded frame, like
-//! the first one. [`join`] lays the segments on that clock, black between
-//! them, as one recording that [`crate::capture`] then finalizes unchanged.
+//! (`native-video.<n>.mkv`, `capture.<n>.log`), until the take stops. A
+//! scrcpy that runs but delivers no frame for [`STALL`] is ended and started
+//! again the same way (on Windows, where scrcpy logs its frame rate every
+//! second). Each segment is anchored on the take's clock by its first
+//! decoded frame, like the first one. [`join`] lays the segments on that
+//! clock, black between them, as one recording that [`crate::capture`] then
+//! finalizes unchanged.
 use crate::{capture, deps};
 use std::{
     fs,
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::Child,
     sync::{atomic::AtomicBool, atomic::Ordering, Arc, Condvar, Mutex},
@@ -21,6 +25,14 @@ use std::{
 /// ADB whether the device is back.
 const WATCH: Duration = Duration::from_millis(200);
 const RETRY: Duration = Duration::from_secs(1);
+/// How long a running scrcpy may deliver no frame before it counts as lost.
+/// Its device's encoder repeats the last frame every 100 ms on a still screen.
+pub(crate) const STALL: Duration = Duration::from_secs(5);
+/// How long ADB may take to say whether the device is back. A stopped ADB
+/// server starts again first and answers after its first USB scan (5.3 s on
+/// a PC here), and a client stopped before that takes the starting server
+/// down with it, so a shorter limit never gets an answer on such a PC.
+const ADB_START: Duration = Duration::from_secs(30);
 
 /// One recorded stretch of device video.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,12 +48,15 @@ pub(crate) struct Segment {
 pub(crate) struct Running {
     pub child: Child,
     pub window_title: Option<String>,
+    /// Its log, where `--print-fps` reports its frames every second.
+    pub log: Option<PathBuf>,
 }
 
 /// Starts and stops the device's capture; [`ScrcpyLauncher`] in the app.
 pub(crate) trait Launcher: Send + 'static {
-    /// Whether ADB sees the device, ready for scrcpy.
-    fn ready(&mut self) -> bool;
+    /// Whether ADB sees the device, ready for scrcpy, giving up when `cancel`
+    /// is set.
+    fn ready(&mut self, cancel: &AtomicBool) -> bool;
     /// Starts segment `index` and waits for its first frame, giving up when
     /// `cancel` is set.
     fn launch(&mut self, index: usize, cancel: &AtomicBool) -> Result<(Segment, Running), String>;
@@ -51,12 +66,89 @@ pub(crate) trait Launcher: Send + 'static {
 
 struct State {
     running: Option<Running>,
+    /// The running scrcpy's frames.
+    frames: Frames,
     segments: Vec<Segment>,
+    /// While no scrcpy runs: when the device's last frame came.
+    lost: Option<Instant>,
 }
 struct Shared {
     state: Mutex<State>,
     stop: AtomicBool,
     wake: Condvar,
+    stall: Duration,
+}
+
+/// Follows the `INFO: <n> fps` lines scrcpy's `--print-fps` writes to its
+/// log every second, to tell when its last frame came.
+struct Frames {
+    log: Option<PathBuf>,
+    /// How much of the log has been read, up to its last whole line.
+    read: u64,
+    /// Whether scrcpy reports its frames; until it does, no stall is judged.
+    reporting: bool,
+    last: Instant,
+}
+impl Frames {
+    fn new(log: Option<PathBuf>, now: Instant) -> Self {
+        Self {
+            log,
+            read: 0,
+            reporting: false,
+            last: now,
+        }
+    }
+    /// Reads the lines logged since the last call; `now` is their time.
+    fn update(&mut self, now: Instant) {
+        let Some(log) = self.log.as_ref() else {
+            return;
+        };
+        let Ok(mut file) = fs::File::open(log) else {
+            return;
+        };
+        let mut text = Vec::new();
+        if file.seek(SeekFrom::Start(self.read)).is_err() || file.read_to_end(&mut text).is_err() {
+            return;
+        }
+        let Some(end) = text.iter().rposition(|byte| *byte == b'\n') else {
+            return;
+        };
+        self.read += end as u64 + 1;
+        for line in String::from_utf8_lossy(&text[..end]).lines() {
+            if let Some(frames) = fps_frames(line) {
+                self.reporting = true;
+                if frames > 0 {
+                    self.last = now;
+                }
+            }
+        }
+    }
+    fn stalled(&self, now: Instant, stall: Duration) -> bool {
+        self.reporting && now.duration_since(self.last) >= stall
+    }
+    /// When the last frame came, as far as is known at `now`.
+    fn lost(&self, now: Instant) -> Instant {
+        if self.reporting {
+            self.last
+        } else {
+            now
+        }
+    }
+}
+/// The frames, rendered and skipped, that scrcpy's `INFO: 30 fps` or
+/// `INFO: 0 fps (+2 frames skipped)` line counts; `None` for any other line.
+fn fps_frames(line: &str) -> Option<u32> {
+    let (rendered, rest) = line.trim().strip_prefix("INFO: ")?.split_once(" fps")?;
+    let rendered = rendered.parse::<u32>().ok()?;
+    let skipped = match rest.trim() {
+        "" => 0,
+        rest => rest
+            .strip_prefix("(+")?
+            .strip_suffix(" frames skipped)")?
+            .parse::<u32>()
+            .ok()?,
+    };
+    Some(rendered.saturating_add(skipped))
 }
 
 /// What a stopped link recorded.
@@ -75,14 +167,27 @@ pub(crate) struct DeviceLink {
 
 impl DeviceLink {
     /// Watches `running`, the first segment, already started by `launcher`.
-    pub fn start(mut launcher: Box<dyn Launcher>, first: Segment, running: Running) -> Self {
+    pub fn start(launcher: Box<dyn Launcher>, first: Segment, running: Running) -> Self {
+        Self::watching(launcher, first, running, STALL)
+    }
+    /// [`DeviceLink::start`], with a scrcpy that delivers no frame for `stall`
+    /// counted as lost.
+    fn watching(
+        mut launcher: Box<dyn Launcher>,
+        first: Segment,
+        running: Running,
+        stall: Duration,
+    ) -> Self {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
+                frames: Frames::new(running.log.clone(), Instant::now()),
                 running: Some(running),
                 segments: vec![first],
+                lost: None,
             }),
             stop: AtomicBool::new(false),
             wake: Condvar::new(),
+            stall,
         });
         let watched = shared.clone();
         let thread = thread::Builder::new()
@@ -109,6 +214,14 @@ impl DeviceLink {
             .lock()
             .map(|state| state.running.is_some())
             .unwrap_or(false)
+    }
+    /// While the device is not being recorded: when its last frame came.
+    pub fn lost_since(&self) -> Option<Instant> {
+        self.shared
+            .state
+            .lock()
+            .ok()
+            .and_then(|state| state.running.is_none().then_some(state.lost).flatten())
     }
     pub fn stop(mut self) -> Recorded {
         self.shared.stop.store(true, Ordering::SeqCst);
@@ -164,20 +277,37 @@ fn watch(shared: &Shared, launcher: &mut dyn Launcher) {
             if shared.stop.load(Ordering::SeqCst) {
                 return;
             }
+            let now = Instant::now();
+            let mut stalled = None;
             if let Some(running) = state.running.as_mut() {
-                if !matches!(running.child.try_wait(), Ok(None)) {
-                    // scrcpy ended: the device dropped, or scrcpy failed.
-                    state.running = None;
-                    next_try = Instant::now();
+                let ended = !matches!(running.child.try_wait(), Ok(None));
+                if !ended {
+                    state.frames.update(now);
+                }
+                if ended || state.frames.stalled(now, shared.stall) {
+                    // scrcpy ended (the device dropped, or scrcpy failed), or
+                    // it delivers no frames.
+                    let running = state.running.take();
+                    state.lost = Some(state.frames.lost(now));
+                    next_try = now;
+                    if !ended {
+                        stalled = running;
+                    }
                 }
             }
-            if state.running.is_some() || Instant::now() < next_try {
+            if let Some(running) = stalled {
+                // Ended so its file is complete; the device is recorded again.
+                drop(state);
+                let _ = launcher.stop(running);
+                continue;
+            }
+            if state.running.is_some() || now < next_try {
                 continue;
             }
             state.segments.len()
         };
         next_try = Instant::now() + RETRY;
-        if !launcher.ready() {
+        if !launcher.ready(&shared.stop) {
             continue;
         }
         let Ok((segment, mut running)) = launcher.launch(index, &shared.stop) else {
@@ -193,7 +323,9 @@ fn watch(shared: &Shared, launcher: &mut dyn Launcher) {
             return;
         }
         state.segments.push(segment);
+        state.frames = Frames::new(running.log.clone(), Instant::now());
         state.running = Some(running);
+        state.lost = None;
     }
 }
 
@@ -217,14 +349,20 @@ impl ScrcpyLauncher {
         }
     }
 }
+/// Whether ADB says `serial` is ready, through `adb`, which runs `adb` with
+/// the given arguments for at most the given time and gives its output.
+fn device_ready(serial: &str, adb: impl FnOnce(&[&str], Duration) -> Option<String>) -> bool {
+    adb(&["-s", serial, "get-state"], ADB_START).is_some_and(|state| state.trim() == "device")
+}
 impl Launcher for ScrcpyLauncher {
-    fn ready(&mut self) -> bool {
-        let Ok(mut adb) = deps::command("adb") else {
-            return false;
-        };
-        adb.args(["-s", &self.serial, "get-state"]);
-        capture::output_with_timeout(adb, Duration::from_secs(3)).is_ok_and(|output| {
-            output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "device"
+    fn ready(&mut self, cancel: &AtomicBool) -> bool {
+        device_ready(&self.serial, |args, timeout| {
+            let mut adb = deps::command("adb").ok()?;
+            adb.args(args);
+            capture::output_until(adb, timeout, &|| cancel.load(Ordering::SeqCst))
+                .ok()
+                .filter(|output| output.status.success())
+                .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
         })
     }
     fn launch(&mut self, index: usize, cancel: &AtomicBool) -> Result<(Segment, Running), String> {
@@ -513,6 +651,7 @@ fn join_audio(
 mod tests {
     use super::*;
     use std::{
+        io::Write,
         process::{Command, Stdio},
         sync::atomic::AtomicUsize,
     };
@@ -546,6 +685,7 @@ mod tests {
         Running {
             child: process(lasting),
             window_title: None,
+            log: None,
         }
     }
     fn segment(index: usize, delay: f64) -> Segment {
@@ -561,9 +701,20 @@ mod tests {
         away: usize,
         asked: Arc<AtomicUsize>,
         launched: Arc<Mutex<Vec<usize>>>,
+        stopped: Arc<AtomicUsize>,
+    }
+    impl Device {
+        fn away(away: usize) -> Self {
+            Self {
+                away,
+                asked: Arc::default(),
+                launched: Arc::default(),
+                stopped: Arc::default(),
+            }
+        }
     }
     impl Launcher for Device {
-        fn ready(&mut self) -> bool {
+        fn ready(&mut self, _: &AtomicBool) -> bool {
             self.asked.fetch_add(1, Ordering::SeqCst) >= self.away
         }
         fn launch(&mut self, index: usize, _: &AtomicBool) -> Result<(Segment, Running), String> {
@@ -571,6 +722,7 @@ mod tests {
             Ok((segment(index, index as f64 * 10.0), running(true)))
         }
         fn stop(&mut self, mut running: Running) -> Result<(), String> {
+            self.stopped.fetch_add(1, Ordering::SeqCst);
             running.child.kill().map_err(|e| e.to_string())?;
             running.child.wait().map_err(|e| e.to_string())?;
             Ok(())
@@ -591,16 +743,15 @@ mod tests {
 
     #[test]
     fn device_recorder_records_again_after_the_device_returns() {
-        let asked = Arc::new(AtomicUsize::new(0));
-        let launched = Arc::new(Mutex::new(Vec::new()));
-        let device = Device {
-            away: 2,
-            asked: asked.clone(),
-            launched: launched.clone(),
-        };
+        let device = Device::away(2);
+        let (asked, launched) = (device.asked.clone(), device.launched.clone());
         // The first scrcpy ends at once, as it does when the device drops.
+        let started = Instant::now();
         let link = DeviceLink::start(Box::new(device), segment(0, 0.5), running(false));
         assert!(wait_for(&link, false, 5), "the drop was not noticed");
+        // Without frame reports, the video counts as lost when scrcpy ended.
+        let lost = link.lost_since().expect("no time of the loss");
+        assert!(lost >= started && lost <= Instant::now());
         assert!(
             wait_for(&link, true, 10),
             "the device was not recorded again"
@@ -616,12 +767,11 @@ mod tests {
 
     #[test]
     fn a_device_that_does_not_return_leaves_its_first_segment() {
-        let device = Device {
-            away: usize::MAX,
-            asked: Arc::default(),
-            launched: Arc::default(),
-        };
-        let link = DeviceLink::start(Box::new(device), segment(0, 0.5), running(false));
+        let link = DeviceLink::start(
+            Box::new(Device::away(usize::MAX)),
+            segment(0, 0.5),
+            running(false),
+        );
         assert!(wait_for(&link, false, 5));
         let began = Instant::now();
         let recorded = link.stop();
@@ -632,19 +782,136 @@ mod tests {
 
     #[test]
     fn a_running_device_is_stopped_with_the_take() {
-        let launched = Arc::new(Mutex::new(Vec::new()));
-        let device = Device {
-            away: 0,
-            asked: Arc::default(),
-            launched: launched.clone(),
-        };
+        let device = Device::away(0);
+        let launched = device.launched.clone();
         let link = DeviceLink::start(Box::new(device), segment(0, 0.5), running(true));
         thread::sleep(Duration::from_millis(500));
         assert!(link.connected());
+        assert_eq!(link.lost_since(), None);
         let recorded = link.stop();
         assert!(recorded.connected && recorded.failure.is_none());
         assert_eq!(recorded.segments.len(), 1);
         assert!(launched.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_device_without_new_frames_is_recorded_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let log = folder.path().join("capture.log");
+        fs::write(&log, "INFO: Texture: 64x128\nINFO: 30 fps\n").unwrap();
+        let device = Device::away(0);
+        let (launched, stopped) = (device.launched.clone(), device.stopped.clone());
+        let first = Running {
+            log: Some(log.clone()),
+            ..running(true)
+        };
+        let stall = Duration::from_millis(1500);
+        let link = DeviceLink::watching(Box::new(device), segment(0, 0.5), first, stall);
+        // While scrcpy reports frames, it is not stalled, even when one
+        // second has none.
+        let reporting = Instant::now();
+        for line in [
+            "INFO: 0 fps (+3 frames skipped)\n",
+            "INFO: 0 fps\n",
+            "INFO: 30 fps\n",
+        ] {
+            thread::sleep(Duration::from_millis(300));
+            fs::OpenOptions::new()
+                .append(true)
+                .open(&log)
+                .unwrap()
+                .write_all(line.as_bytes())
+                .unwrap();
+        }
+        assert!(link.connected(), "a capture with frames counted as stalled");
+        assert!(launched.lock().unwrap().is_empty());
+        // Then only empty seconds: lost from its last frame, ended, and
+        // recorded again.
+        let last = Instant::now();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&log)
+            .unwrap()
+            .write_all(b"INFO: 0 fps\nINFO: 0 fps\n")
+            .unwrap();
+        assert!(wait_for(&link, false, 5), "the stall was not noticed");
+        assert!(last.elapsed() >= stall - WATCH);
+        let lost = link.lost_since().expect("no time of the loss");
+        assert!(
+            lost >= reporting && lost <= last + WATCH,
+            "{:?}",
+            last - lost
+        );
+        assert!(wait_for(&link, true, 5), "not recorded again");
+        assert_eq!(
+            stopped.load(Ordering::SeqCst),
+            1,
+            "the stalled scrcpy runs on"
+        );
+        assert_eq!(*launched.lock().unwrap(), [1]);
+        let recorded = link.stop();
+        assert_eq!(recorded.segments, [segment(0, 0.5), segment(1, 10.0)]);
+    }
+
+    #[test]
+    fn a_capture_that_reports_no_frames_is_not_judged() {
+        // Without `--print-fps` lines, as outside Windows, only scrcpy's end
+        // counts.
+        let folder = tempfile::tempdir().unwrap();
+        let log = folder.path().join("capture.log");
+        fs::write(&log, "INFO: Texture: 64x128\n").unwrap();
+        let first = Running {
+            log: Some(log),
+            ..running(true)
+        };
+        let stall = Duration::from_millis(300);
+        let link = DeviceLink::watching(Box::new(Device::away(0)), segment(0, 0.5), first, stall);
+        thread::sleep(Duration::from_millis(1000));
+        assert!(link.connected());
+        assert!(link.stop().connected);
+    }
+
+    #[test]
+    fn frames_are_counted_from_the_fps_lines() {
+        assert_eq!(fps_frames("INFO: 30 fps"), Some(30));
+        assert_eq!(fps_frames("INFO: 0 fps"), Some(0));
+        assert_eq!(fps_frames("INFO: 0 fps (+3 frames skipped)\r"), Some(3));
+        assert_eq!(fps_frames("INFO: 58 fps (+2 frames skipped)"), Some(60));
+        assert_eq!(fps_frames("INFO: Texture: 1832x1920"), None);
+        assert_eq!(fps_frames("INFO: Renderer: direct3d"), None);
+        assert_eq!(fps_frames("WARN: 30 fps"), None);
+        // Only whole lines are read; the rest waits for its newline.
+        let folder = tempfile::tempdir().unwrap();
+        let log = folder.path().join("capture.log");
+        fs::write(&log, "INFO: 0 fps\nINFO: 3").unwrap();
+        let start = Instant::now();
+        let mut frames = Frames::new(Some(log.clone()), start);
+        frames.update(start + Duration::from_secs(1));
+        assert!(frames.reporting);
+        assert_eq!(frames.last, start);
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&log)
+            .unwrap()
+            .write_all(b"0 fps\n")
+            .unwrap();
+        frames.update(start + Duration::from_secs(2));
+        assert_eq!(frames.last, start + Duration::from_secs(2));
+        assert!(!frames.stalled(start + Duration::from_secs(6), Duration::from_secs(5)));
+        assert!(frames.stalled(start + Duration::from_secs(7), Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn asks_adb_long_enough_for_its_server_to_start() {
+        // A stopped ADB server answers once it has started, after 5.3 s here.
+        let server_start = Duration::from_millis(5500);
+        let ready = device_ready("2G0YC1ZF8G0F0X", |args, timeout| {
+            assert_eq!(args, ["-s", "2G0YC1ZF8G0F0X", "get-state"]);
+            (timeout >= server_start * 4).then(|| "device\r\n".to_owned())
+        });
+        assert!(ready, "ADB is stopped before its server is up");
+        assert!(!device_ready("serial", |_, _| Some("offline\n".into())));
+        assert!(!device_ready("serial", |_, _| None));
     }
 
     #[test]

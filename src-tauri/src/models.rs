@@ -395,6 +395,10 @@ pub struct RecordingStatus {
     /// While a device take records: `"connected"` or `"reconnecting"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
+    /// While `device` is `"reconnecting"`: when the device's last frame came,
+    /// in ms on the take's clock, like `elapsed_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_lost_at_ms: Option<u64>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -927,6 +931,7 @@ mod tests {
             take_offset_ms: None,
             transcript_revision: 0,
             device: None,
+            device_lost_at_ms: None,
         };
         let idle = serde_json::to_value(&status).unwrap();
         assert!(idle.get("takeIndex").is_none() && idle.get("takeOffsetMs").is_none());
@@ -936,6 +941,14 @@ mod tests {
         assert_eq!(
             (&recording["takeIndex"], &recording["takeOffsetMs"]),
             (&json!(2), &json!(134000))
+        );
+        assert!(idle.get("device").is_none() && idle.get("deviceLostAtMs").is_none());
+        status.device = Some("reconnecting".into());
+        status.device_lost_at_ms = Some(532_000);
+        let lost = serde_json::to_value(&status).unwrap();
+        assert_eq!(
+            (&lost["device"], &lost["deviceLostAtMs"]),
+            (&json!("reconnecting"), &json!(532000))
         );
 
         assert_eq!(serde_json::to_string(&Settings::default()).unwrap(), "{}");
