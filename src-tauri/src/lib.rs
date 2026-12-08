@@ -1384,6 +1384,14 @@ async fn set_microphone_muted(s: CmdState<'_>, muted: bool) -> Result<(), String
     })
     .await
 }
+/// Flashes the app's taskbar button (on macOS, bounces its Dock icon) while
+/// `on`, for a device recording whose video is lost, and stops it otherwise.
+#[tauri::command]
+fn request_attention(window: tauri::WebviewWindow, on: bool) -> Result<(), String> {
+    window
+        .request_user_attention(on.then_some(tauri::UserAttentionType::Critical))
+        .map_err(|e| e.to_string())
+}
 #[tauri::command]
 async fn get_recording_status(s: CmdState<'_>) -> Result<RecordingStatus, String> {
     let s = s.inner().clone();
@@ -1402,6 +1410,7 @@ async fn get_recording_status(s: CmdState<'_>) -> Result<RecordingStatus, String
                 take_offset_ms: runtime.active_take.map(|take| take.offset_ms),
                 transcript_revision: runtime.refined,
                 device: active.device_link().map(str::to_owned),
+                device_lost_at_ms: active.device_lost_at_ms(),
             });
         }
         Ok(idle_status(&runtime))
@@ -1425,6 +1434,7 @@ fn idle_status(runtime: &Runtime) -> RecordingStatus {
         take_offset_ms: runtime.processing_take.map(|take| take.offset_ms),
         transcript_revision: runtime.refined,
         device: None,
+        device_lost_at_ms: None,
     }
 }
 pub fn run() {
@@ -1512,6 +1522,7 @@ pub fn run() {
             retry_transcription,
             set_microphone_muted,
             get_recording_status,
+            request_attention,
             get_settings,
             save_settings
         ])

@@ -17,6 +17,7 @@ import { captureEmptyState, MediaStage, reviewEmptyState } from './workspace/Med
 import type { MediaStageViewProps } from './workspace/MediaStage';
 import { PLAYBACK_SPEEDS, PlaybackBar } from './workspace/PlaybackBar';
 import { RecordingDock } from './workspace/RecordingDock';
+import { DeviceVideoAlarm } from './workspace/DeviceVideoAlarm';
 import { deviceVideoMissingMs, SessionHeader } from './workspace/SessionHeader';
 import { TranscriptPane } from './workspace/TranscriptPane';
 import { NAMES } from './workspace/types';
@@ -28,6 +29,8 @@ import { MICROPHONE_UNAVAILABLE, useCaptureDevices } from './app/useCaptureDevic
 import { useCompactWindow } from './app/useCompactWindow';
 import { createDeviceLinkSounds } from './app/deviceLinkSounds';
 import type { DeviceLinkSounds } from './app/deviceLinkSounds';
+import { createDeviceVideoAlarm } from './app/deviceVideoAlarm';
+import type { DeviceVideoAlarm as VideoAlarm, DeviceVideoAlarmState } from './app/deviceVideoAlarm';
 import { useContextMenuGuard } from './app/useContextMenuGuard';
 import { canTakeFocus, useFocusRescue } from './app/useFocusRescue';
 import { usePreviewStream } from './app/usePreviewStream';
@@ -316,6 +319,15 @@ export default function App({ platform: requested }: AppProps = {}) {
   const deviceLinkSounds = useRef<DeviceLinkSounds | null>(null);
   useEffect(() => { (deviceLinkSounds.current ??= createDeviceLinkSounds()).update(status.device); }, [status.device]);
   useEffect(() => () => { deviceLinkSounds.current?.dispose(); deviceLinkSounds.current = null; }, []);
+  // When its video stays lost, the alarm: a siren every few seconds, the taskbar button flashing and the red banner over
+  // the preview, until the video is back; Dismiss silences it for this loss.
+  const [videoAlarm, setVideoAlarm] = useState<DeviceVideoAlarmState>({ alarming: false, dismissed: false });
+  const deviceVideoAlarm = useRef<VideoAlarm | null>(null);
+  useEffect(() => {
+    (deviceVideoAlarm.current ??= createDeviceVideoAlarm({ attention: on => void backend.attention(on).catch(() => {}), onChange: setVideoAlarm }))
+      .update(status.device);
+  }, [status.device]);
+  useEffect(() => () => { deviceVideoAlarm.current?.dispose(); deviceVideoAlarm.current = null; }, []);
   // The preview's own stream ends with the device; once the device is recorded again, the preview starts again too.
   const lastDevice = useRef(status.device);
   useEffect(() => {
@@ -768,6 +780,9 @@ export default function App({ platform: requested }: AppProps = {}) {
     },
   };
 
+  const alarmBanner = recording && videoAlarm.alarming && status.device === 'reconnecting' && <DeviceVideoAlarm sourceName={source?.name || 'Capture source'}
+    lostAtMs={status.deviceLostAtMs} hasMicrophone={!!microphoneId && !microphoneUnavailable} dismissed={videoAlarm.dismissed}
+    onDismiss={() => deviceVideoAlarm.current?.dismiss()}/>;
   const dock = <RecordingDock platform={os} elapsedMs={status.elapsedMs || 0} take={status.takeIndex ?? 1} audioLevel={status.audioLevel}
     sourceName={source?.name || 'Capture source'} reconnecting={status.device === 'reconnecting'} hasMicrophone={!!microphoneId && !microphoneUnavailable}
     microphoneName={microphones.find(item => item.id === microphoneId)?.name} muted={muted} onMuted={next => void changeMuted(next)}
@@ -834,7 +849,7 @@ export default function App({ platform: requested }: AppProps = {}) {
       <MediaStage mode={mode} previewUrl={preview || undefined} sourceName={source?.name} previewError={previewError || undefined}
         onPreviewError={onPreviewError} onPreviewTimeout={onPreviewTimeout} onRetryPreview={() => setPreviewRevision(value => value + 1)}
         videoSrc={videoSrc} videoKey={`${session?.id}:${mediaRevision}`} videoRef={video} videoProps={videoProps} empty={empty}
-        focused={focusVideo && mode === 'review'}>
+        focused={focusVideo && mode === 'review'} alarm={alarmBanner || undefined}>
         {controls}
       </MediaStage>
     </div>
@@ -865,7 +880,7 @@ export default function App({ platform: requested }: AppProps = {}) {
     data-sidebar-motion={liveVideo ? 'instant' : 'slide'} data-compact={compact || undefined}>
     {compact ? <>
       <CompactDragStrip platform={os}/>
-      <main ref={sheet} className="app-compact" tabIndex={-1} data-dialog-focus-fallback>{errorBanner}{dock}</main>
+      <main ref={sheet} className="app-compact" tabIndex={-1} data-dialog-focus-fallback>{errorBanner}{alarmBanner}{dock}</main>
     </> : os === 'macos' ? <div className="app-body">
       {sidebarElement}
       <div className="app-main">{titleBar}{workspace}</div>

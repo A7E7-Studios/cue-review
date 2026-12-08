@@ -1,0 +1,76 @@
+---
+title: Sound an alarm while a device recording has no video
+capabilities:
+  - capture/device-reconnect
+review: unreviewed
+---
+# Sound an alarm while a device recording has no video
+
+## Why
+
+The owner reviewed in a Quest 3 for 21 minutes, and the take kept only the first 8:52 of video.
+The ADB server had been stopped under the running recording, scrcpy ended with it, and the rest
+was microphone over a black screen. Nothing told the reviewer, who wore the headset, so they found
+out at the end. The reconnect of `device-capture-reconnect` picks a dropped device up again, but
+on this PC it would not have: it gives `adb get-state` 3 s, a stopped ADB server takes about 5.3 s
+to start here, and a client stopped before that takes the starting server down with it, so every
+retry failed the same way. And a capture that stays up but stops delivering frames (a sleeping
+headset, a stalled stream) records a frozen frame with no signal at all.
+
+## What changes
+
+- While a device take has no device video for more than 3 s, the PC sounds a loud alarm every
+  3 s, a red banner over the preview reads "Quest 3 video lost since 08:52 · recording microphone
+  only", and the app's taskbar button flashes, until device video resumes. Scenario: The device
+  video is lost for longer than a moment.
+- Dismiss on the banner silences the alarm and the flash for this loss; the banner stays until
+  the video is back, and a later loss alarms again. Scenario: The reviewer dismisses the alarm.
+- A capture that delivers no new frame for 5 s counts as lost: it is ended and the device
+  recorded again, as after a drop, black in between. Scenario: The device stops sending frames.
+- Asking ADB whether the device is back waits for a starting ADB server, so a reconnect also
+  works after the server stopped. Scenario: The ADB server stopped while the device was away.
+
+## Settled questions
+
+- **Q1 What gets the reviewer's attention**: an alarm until the video is back: a loud alarm
+  repeating every few seconds, a red banner over the preview and a flashing taskbar button, until
+  the video returns or Dismiss. Rejected: a spoken warning; one sound and the banner.
+- **Q2 A capture that runs without new frames**: alert after 5 s without a frame. Rejected: alert
+  only when the capture stops.
+- **Q3 The recording meanwhile**: keep recording; the microphone continues and the device is
+  recorded again into the same take, black where its video is missing. Rejected: stop after a
+  minute.
+- **Q4 Dismiss**: silent until the next loss; the banner stays until the video returns. Rejected:
+  alarm again after a minute.
+- **Q5 Which recordings**: Android and Quest devices only. Rejected: every source.
+- **Q6 Where**: its own change on top of `device-capture-reconnect`, merged after it, with the
+  ADB wait fixed here. Rejected: inside that change.
+
+## Calls for the owner
+
+- The alarm starts 3 s after the loss and repeats every 3 s, so a drop that is back within 3 s
+  plays only the lost and reconnected sounds. It is a hi-lo siren: four 140 ms square-wave tones,
+  B5 and G5 alternating, at about twice the loudness of those sounds, on the PC's default output.
+- "Since" is the last frame the PC received from the device, on the take's timer (to the second on
+  Windows, where scrcpy reports its frames every second; elsewhere, when scrcpy ended). Without a
+  microphone the banner reads "· waiting for it to come back" instead.
+- The banner lies across the top of the preview, in place of the Live badge, in the record red
+  with white text, and pulses until Dismiss (it holds still under reduced motion). In compact mode it sits
+  above the dock.
+- The taskbar flash is Windows' attention flash, which also stops once CueReview is in front; on
+  macOS the Dock icon bounces.
+- The frame check runs on Windows only. scrcpy is started with `--print-fps`, and its log gains
+  one line a second; on macOS and Linux scrcpy buffers that log, so a stall there is noticed only
+  when scrcpy ends.
+- A stalled capture is ended and started again rather than left running, so the stretch is black
+  like any gap. scrcpy has the device's encoder repeat the last frame every 100 ms on a still
+  screen, so a still screen is no stall. A device that sends no first frame after the restart
+  (a headset asleep) stays lost, and alarming, until it does.
+- ADB gets 30 s to answer `get-state`, enough for a starting server; Stop cancels the question at
+  once.
+
+## Out of scope
+
+- An alarm for displays, windows and cameras (Q5).
+- Why the ADB server stopped: here, a test of another change; the device-discovery change covers
+  listing a device while the server starts.

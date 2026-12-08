@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
 import type { CaptureSource, Transcript } from '../backend';
 import { CaptureControls } from '../workspace/CaptureControls';
+import { DeviceVideoAlarm } from '../workspace/DeviceVideoAlarm';
 import { captureEmptyState, MediaStage, reviewEmptyState } from '../workspace/MediaStage';
 import { PlaybackBar } from '../workspace/PlaybackBar';
 import { RecordingDock } from '../workspace/RecordingDock';
@@ -25,18 +26,22 @@ const takeOneSegments = twoTakeTranscript.segments.filter(segment => segment.sta
 const recordingTakeTwo: Transcript = { takes: [{ index: 1, startMs: 0 }], segments: [...takeOneSegments, ...takeTwoLiveTranscript.segments] };
 
 // 'window-closed': Record more was refused because the window chosen in the bar has closed since it was listed.
-// 'recording-reconnecting': the recorded Quest dropped off USB during take 2. 'device-gap': a session whose Quest was gone for 12 s.
-type Scenario = 'review' | 'recording-take-2' | 'recording-first' | 'recording-reconnecting' | 'processing' | 'error' | 'no-speech' | 'no-video' | 'window-closed' | 'device-gap' | 'draft' | 'draft-unavailable';
+// 'recording-reconnecting': the recorded Quest dropped off USB during take 2. 'recording-video-lost': and stayed gone, so the
+// alarm banner shows. 'device-gap': a session whose Quest was gone for 12 s.
+type Scenario = 'review' | 'recording-take-2' | 'recording-first' | 'recording-reconnecting' | 'recording-video-lost' | 'processing' | 'error' | 'no-speech' | 'no-video' | 'window-closed' | 'device-gap' | 'draft' | 'draft-unavailable';
 interface Args { scenario: Scenario; compact: boolean; focused: boolean }
 
 function Workspace({ scenario, compact, focused: initiallyFocused }: Args) {
   const review = ['review', 'processing', 'error', 'no-speech', 'no-video', 'window-closed', 'device-gap'].includes(scenario);
-  const device = scenario === 'recording-reconnecting' || scenario === 'device-gap';
+  const lost = scenario === 'recording-video-lost';
+  const reconnecting = scenario === 'recording-reconnecting' || lost;
+  const device = reconnecting || scenario === 'device-gap';
   const sourceName = device ? 'Quest 3' : 'Display 1';
   const [recordMoreError, setRecordMoreError] = useState(scenario === 'window-closed' ? WINDOW_CLOSED : '');
   const recording = scenario.startsWith('recording');
   const draft = scenario.startsWith('draft');
-  const take = scenario === 'recording-take-2' || scenario === 'recording-reconnecting' ? 2 : 1;
+  const take = scenario === 'recording-take-2' || reconnecting ? 2 : 1;
+  const [alarmDismissed, setAlarmDismissed] = useState(false);
   const [time, setTime] = useState(33200);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -80,7 +85,7 @@ function Workspace({ scenario, compact, focused: initiallyFocused }: Args) {
     onRefreshSources: () => setNotice('Refresh selected.'), onRefreshMicrophones: () => setNotice('Refresh selected.'), locked: false, busy: false,
   };
   const controls = recording
-    ? <RecordingDock elapsedMs={elapsed} take={take} audioLevel={0.0126} sourceName={sourceName} reconnecting={scenario === 'recording-reconnecting'} hasMicrophone microphoneName="Microphone (HD Pro Webcam C920)" muted={muted} onMuted={setMuted}
+    ? <RecordingDock elapsedMs={elapsed} take={take} audioLevel={0.0126} sourceName={sourceName} reconnecting={reconnecting} hasMicrophone microphoneName="Microphone (HD Pro Webcam C920)" muted={muted} onMuted={setMuted}
         compact={compactMode} onToggleCompact={() => setCompactMode(value => !value)} stopDisabled={false} onStop={() => setNotice('Stop selected.')}/>
     : draft
       ? <CaptureControls {...bar}
@@ -103,7 +108,8 @@ function Workspace({ scenario, compact, focused: initiallyFocused }: Args) {
       <MediaStage mode={recording ? 'recording' : draft ? 'draft' : 'review'} focused={focused} sourceName={sourceName}
         previewUrl={(recording || scenario === 'draft') ? sample : undefined}
         empty={draft ? captureEmptyState({ source }) : reviewEmptyState({ processing: scenario === 'processing' })}
-        videoSrc={playable ? sample : undefined} videoProps={{ poster: sample, onClick: () => setPlaying(value => !value) }}>
+        videoSrc={playable ? sample : undefined} videoProps={{ poster: sample, onClick: () => setPlaying(value => !value) }}
+        alarm={lost ? <DeviceVideoAlarm sourceName={sourceName} lostAtMs={4000} hasMicrophone dismissed={alarmDismissed} onDismiss={() => setAlarmDismissed(true)}/> : undefined}>
         {controls}
       </MediaStage>
       {notice && <p role="status" style={{ position: 'fixed', bottom: 12, left: 12, margin: 0, padding: '6px 10px', borderRadius: 8, background: 'var(--color-pill)', fontSize: 12 }}>{notice}</p>}
@@ -116,7 +122,7 @@ const meta = {
   title: 'Workspace/Media',
   component: Workspace,
   args: { scenario: 'review', compact: false, focused: false },
-  argTypes: { scenario: { control: 'select', options: ['review', 'recording-take-2', 'recording-first', 'recording-reconnecting', 'processing', 'error', 'no-speech', 'no-video', 'window-closed', 'device-gap', 'draft', 'draft-unavailable'] } },
+  argTypes: { scenario: { control: 'select', options: ['review', 'recording-take-2', 'recording-first', 'recording-reconnecting', 'recording-video-lost', 'processing', 'error', 'no-speech', 'no-video', 'window-closed', 'device-gap', 'draft', 'draft-unavailable'] } },
   render: args => <Workspace key={`${args.scenario}-${args.compact}-${args.focused}`} {...args}/>,
   globals: { viewport: { value: 'desktop', isRotated: false } },
 } satisfies Meta<typeof Workspace>;
@@ -145,6 +151,21 @@ export const RecordingReconnecting: Story = {
 export const RecordingReconnectingDark: Story = { args: { scenario: 'recording-reconnecting' }, globals: { theme: 'dark' } };
 export const RecordingReconnectingSmallWindow: Story = { args: { scenario: 'recording-reconnecting' }, globals: { viewport: { value: 'small', isRotated: false } } };
 export const RecordingReconnectingCompact: Story = { args: { scenario: 'recording-reconnecting', compact: true }, globals: { viewport: { value: 'compact', isRotated: false } } };
+export const RecordingVideoLost: Story = {
+  args: { scenario: 'recording-video-lost' },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const alarm = canvas.getByRole('alert');
+    await expect(alarm).toHaveTextContent('Quest 3 video lost since 00:04 · recording microphone only');
+    await expect(canvas.queryByText('Live · Quest 3')).not.toBeInTheDocument();
+    // Dismiss silences the alarm; the banner stays, still, until the video is back.
+    await userEvent.click(canvas.getByRole('button', { name: 'Dismiss alarm' }));
+    await expect(canvas.getByRole('alert')).toHaveAttribute('data-dismissed');
+    await expect(canvas.queryByRole('button', { name: 'Dismiss alarm' })).not.toBeInTheDocument();
+  },
+};
+export const RecordingVideoLostDark: Story = { args: { scenario: 'recording-video-lost' }, globals: { theme: 'dark' } };
+export const RecordingVideoLostSmallWindow: Story = { args: { scenario: 'recording-video-lost' }, globals: { viewport: { value: 'small', isRotated: false } } };
 export const ReviewDeviceVideoMissing: Story = {
   args: { scenario: 'device-gap' },
   play: async ({ canvasElement }) => {
