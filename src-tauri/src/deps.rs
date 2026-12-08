@@ -834,12 +834,7 @@ pub fn install_transcription() -> Result<SetupStatus, String> {
                 }
             }
             for name in ["whisper-cli.exe", "whisper-vad-speech-segments.exe"] {
-                let mut check = Command::new(staging.join(name));
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    check.creation_flags(0x08000000);
-                }
+                let mut check = for_tool(Command::new(staging.join(name)));
                 if !check
                     .arg("-h")
                     .output()

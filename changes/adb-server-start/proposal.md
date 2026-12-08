@@ -40,8 +40,9 @@ until the server ended, that is, indefinitely.
 - 30 s, about five times the measured start, leaves room for slower PCs. An ADB that never answers
   now holds the whole source list, displays and windows included, for up to 30 s instead of 5 s,
   because one call lists them all.
-- `deps::command`, which starts every tool in the app and in `cue`, drops the inheritable flag of
-  the process's own standard handles before the first tool starts, rather than each binary at
+- `deps`, through which every tool of the app and of `cue` starts (`deps::command`, and the speech
+  runtime's own start check), drops the inheritable flag of the process's own standard handles
+  before the first tool starts, rather than each binary at
   start: one place covers both, and a test can run it. Children given the handles explicitly
   still get them.
 - After a cold start, the first listing still takes as long as the server's start (about 5.3 s
