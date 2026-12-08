@@ -99,8 +99,8 @@ look at the PC.
 The app SHALL, while a device take has had no device video for more than 3 s, sound an alarm on
 the PC every 3 s, show a red banner over the preview that says since when the video is lost and
 that the microphone still records, and flash the app's taskbar button, until device video resumes
-or the reviewer dismisses it, because a reviewer in a headset recorded 13 minutes of black video
-without noticing.
+or the reviewer dismisses it, because a reviewer in a headset does not look at the PC and would
+otherwise record on without video until Stop.
 
 #### Scenario: The device video is lost for longer than a moment
 - **GIVEN** a take records a Quest 3 with a microphone

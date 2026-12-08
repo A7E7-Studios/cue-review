@@ -2100,24 +2100,35 @@ describe('local setup recovery and request races', () => {
   });
   it("alarms while a device's video stays lost and stops when it is back", async () => {
     const wait = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); });
-    const user = await ready(); await user.click(screen.getByRole('button', { name: 'Display 1' })); await chooseSource(user, 'Quest USB');
+    // The sounds play on this context; each tone is one oscillator.
+    let tones = 0;
+    const toneContext = () => ({
+      currentTime: 0, state: 'running', destination: {} as AudioNode, resume: async () => {}, close: async () => {},
+      createOscillator: () => { tones++; return { type: 'sine', frequency: { setValueAtTime: () => {} }, connect: () => {}, start: () => {}, stop: () => {} } as unknown as OscillatorNode; },
+      createGain: () => ({ gain: { setValueAtTime: () => {}, linearRampToValueAtTime: () => {} }, connect: () => {} }) as unknown as GainNode,
+    });
+    const user = await ready({ platform: 'windows', toneContext }); await user.click(screen.getByRole('button', { name: 'Display 1' })); await chooseSource(user, 'Quest USB');
     await screen.findByRole('img', { name: 'Live preview of Quest USB' });
     await user.click(screen.getByRole('button', { name: NAMES.record })); await screen.findByRole('button', { name: NAMES.stop });
     status = { ...status, device: 'connected' }; await poll();
     status = { ...status, device: 'reconnecting', deviceLostAtMs: 532_400 }; await poll();
-    // Not at once: a drop that is back within 3 s only sounds.
+    // Not at once: a drop that is back within 3 s only plays the lost sound's two tones.
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(backend.attention).not.toHaveBeenCalled();
+    expect(tones).toBe(2);
     await wait(3000);
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Quest USB video lost since 08:52 · recording microphone only');
     expect(within(screen.getByRole('region', { name: NAMES.capturePreview })).getByRole('alert')).toBe(alert);
     expect(screen.queryByText('Live · Quest USB')).not.toBeInTheDocument();
     expect(backend.attention).toHaveBeenLastCalledWith(true);
+    // The siren's four tones.
+    expect(tones).toBe(6);
     // Dismiss silences it and stops the flash; the banner stays while the video is lost.
     await user.click(screen.getByRole('button', { name: NAMES.dismissAlarm }));
     expect(backend.attention).toHaveBeenLastCalledWith(false);
-    await poll();
+    await wait(3200);
+    expect(tones).toBe(6);
     expect(screen.getByRole('alert')).toHaveTextContent('Quest USB video lost since 08:52');
     expect(screen.queryByRole('button', { name: NAMES.dismissAlarm })).not.toBeInTheDocument();
     // The video is back: the banner goes and the Live badge returns.

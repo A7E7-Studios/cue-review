@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fireEvent, userEvent, waitFor, within } from 'storybook/test';
 import App from '../App';
+import type { ToneContext } from '../app/deviceLinkSounds';
 import type { Platform } from '../chrome/windowApi';
 import { configureScenario } from './backend.fixture';
 import type { Scenario as FixtureScenario } from './backend.fixture';
@@ -20,13 +21,19 @@ const FIXTURE: Record<Scenario, FixtureScenario> = {
 };
 const SCENARIOS: Scenario[] = ['fresh', 'recording', 'video-lost', 'recording-take', 'processing', 'takes', 'window-closed', 'unavailable', 'setup', 'compact', 'camera-sources', 'camera-blocked', 'camera-no-frame', 'camera-no-viewer'];
 interface Args { scenario: Scenario; platform: Platform }
+/** An audio context that plays nothing: the workshop never sounds the device sounds or the alarm. */
+const silent = (): ToneContext => ({
+  currentTime: 0, state: 'running', destination: {} as AudioNode, resume: async () => {}, close: async () => {},
+  createOscillator: () => ({ type: 'sine', frequency: { setValueAtTime() {} }, connect() {}, start() {}, stop() {} }) as unknown as OscillatorNode,
+  createGain: () => ({ gain: { setValueAtTime() {}, linearRampToValueAtTime() {} }, connect() {} }) as unknown as GainNode,
+});
 
 function Workspace({ scenario, platform }: Args) {
   usePlatformAttribute(platform);
   useState(() => { configureScenario(FIXTURE[scenario]); return true; });
   return <div style={{ position: 'relative' }}>
     {platform === 'macos' && <TrafficLights/>}
-    <App platform={platform}/>
+    <App platform={platform} toneContext={silent}/>
   </div>;
 }
 

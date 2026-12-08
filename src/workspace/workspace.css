@@ -122,7 +122,7 @@
 .cr-video-alarm > p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .cr-video-alarm strong { font-weight: var(--font-weight-strong); }
 .cr-video-alarm .cr-btn {
-  --cr-bg: rgba(255, 255, 255, .18); --cr-bg-hover: rgba(255, 255, 255, .30); --cr-fg: var(--color-on-alarm);
+  --cr-bg: rgba(255, 255, 255, .18); --cr-bg-hover: rgba(0, 0, 0, .22); --cr-fg: var(--color-on-alarm);
   height: 28px; padding: 0 12px; border-radius: var(--radius-pill); font-weight: var(--font-weight-strong);
 }
 .cr-video-alarm .cr-btn:focus-visible { outline-color: var(--color-on-alarm); }

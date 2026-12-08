@@ -28,7 +28,7 @@ import { liveTake, recordingTranscript, releaseMedia, sessionVideos, takeInFligh
 import { MICROPHONE_UNAVAILABLE, useCaptureDevices } from './app/useCaptureDevices';
 import { useCompactWindow } from './app/useCompactWindow';
 import { createDeviceLinkSounds } from './app/deviceLinkSounds';
-import type { DeviceLinkSounds } from './app/deviceLinkSounds';
+import type { DeviceLinkSounds, ToneContext } from './app/deviceLinkSounds';
 import { createDeviceVideoAlarm } from './app/deviceVideoAlarm';
 import type { DeviceVideoAlarm as VideoAlarm, DeviceVideoAlarmState } from './app/deviceVideoAlarm';
 import { useContextMenuGuard } from './app/useContextMenuGuard';
@@ -61,9 +61,11 @@ const settled = (item: Session) => item.status === 'ready' || item.status === 'e
 export interface AppProps {
   /** Window chrome and shortcut labels follow this platform; detected from the user agent when omitted. */
   platform?: Platform;
+  /** Makes the audio context the device sounds and the alarm play on; a real AudioContext when omitted. */
+  toneContext?: () => ToneContext;
 }
 
-export default function App({ platform: requested }: AppProps = {}) {
+export default function App({ platform: requested, toneContext }: AppProps = {}) {
   const os = requested ?? detectPlatform();
   /** The workspace's inline error. Dialogs show only `dialogError`, so a stale banner never reads as a dialog failure. */
   const [error, setError] = useState('');
@@ -317,16 +319,16 @@ export default function App({ platform: requested }: AppProps = {}) {
   // The device of an Android or Quest recording: the PC sounds when it drops off USB and when it is recorded again,
   // for a reviewer in a headset who does not see the dock. The status carries it only while such a source records.
   const deviceLinkSounds = useRef<DeviceLinkSounds | null>(null);
-  useEffect(() => { (deviceLinkSounds.current ??= createDeviceLinkSounds()).update(status.device); }, [status.device]);
+  useEffect(() => { (deviceLinkSounds.current ??= createDeviceLinkSounds(toneContext)).update(status.device); }, [status.device, toneContext]);
   useEffect(() => () => { deviceLinkSounds.current?.dispose(); deviceLinkSounds.current = null; }, []);
   // When its video stays lost, the alarm: a siren every few seconds, the taskbar button flashing and the red banner over
   // the preview, until the video is back; Dismiss silences it for this loss.
   const [videoAlarm, setVideoAlarm] = useState<DeviceVideoAlarmState>({ alarming: false, dismissed: false });
   const deviceVideoAlarm = useRef<VideoAlarm | null>(null);
   useEffect(() => {
-    (deviceVideoAlarm.current ??= createDeviceVideoAlarm({ attention: on => void backend.attention(on).catch(() => {}), onChange: setVideoAlarm }))
+    (deviceVideoAlarm.current ??= createDeviceVideoAlarm({ attention: on => void backend.attention(on).catch(() => {}), onChange: setVideoAlarm, createContext: toneContext }))
       .update(status.device);
-  }, [status.device]);
+  }, [status.device, toneContext]);
   useEffect(() => () => { deviceVideoAlarm.current?.dispose(); deviceVideoAlarm.current = null; }, []);
   // The preview's own stream ends with the device; once the device is recorded again, the preview starts again too.
   const lastDevice = useRef(status.device);
