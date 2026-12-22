@@ -8,6 +8,7 @@ import { PlaybackBar } from '../workspace/PlaybackBar';
 import { RecordingDock } from '../workspace/RecordingDock';
 import { SessionHeader } from '../workspace/SessionHeader';
 import { TranscriptPane } from '../workspace/TranscriptPane';
+import { NAMES } from '../workspace/types';
 import type { CaptureMenu, TranscriptPaneProps } from '../workspace/types';
 import { takeTwoLiveTranscript, takeTwoStartMs, transcript as firstTakeTranscript, twoTakeSession, twoTakeTranscript, WINDOW_CLOSED } from './fixtures';
 
@@ -20,12 +21,25 @@ const sources: CaptureSource[] = [
   { id: 'quest', name: 'Quest 3', kind: 'quest', available: true },
   { id: 'camera', name: 'Studio camera with a very long device name', kind: 'camera', available: false, detail: 'Reconnect this camera and refresh, or choose another source.' },
 ];
+// The source picker as Windows lists it with no device plugged in: displays, a long run of windows,
+// the Android / Quest placeholder (the backend's own name and help) and a camera under it.
+const deviceWaiting: CaptureSource = { id: 'android:waiting', name: 'Android / Quest — waiting for device', kind: 'android', available: false,
+  detail: 'Connect a USB device, enable USB debugging, accept its authorization prompt, and refresh sources. Android platform-tools and scrcpy must be installed.' };
+const windowsSources: CaptureSource[] = [
+  { id: 'monitor:1', name: 'Display 1', kind: 'display', available: true },
+  { id: 'monitor:2', name: 'Display 2', kind: 'display', available: true },
+  ...['Library — Component browser', 'CueReview', 'Visual Studio Code', 'Windows Terminal', 'File Explorer', 'Microsoft Edge', 'Settings', 'Task Manager', 'Windows Input Experience']
+    .map((name, index): CaptureSource => ({ id: `window:${index}`, name, kind: 'window', available: true })),
+  deviceWaiting,
+  { id: 'camera:c920', name: 'HD Pro Webcam C920', kind: 'camera', available: true },
+];
 const microphones = [{ id: 'microphone', name: 'Studio microphone' }, { id: 'headset', name: 'Headset microphone' }];
 const takeOneSegments = twoTakeTranscript.segments.filter(segment => segment.startMs < takeTwoStartMs);
 const recordingTakeTwo: Transcript = { takes: [{ index: 1, startMs: 0 }], segments: [...takeOneSegments, ...takeTwoLiveTranscript.segments] };
 
 // 'window-closed': Record more was refused because the window chosen in the bar has closed since it was listed.
-type Scenario = 'review' | 'recording-take-2' | 'recording-first' | 'processing' | 'error' | 'no-speech' | 'no-video' | 'window-closed' | 'draft' | 'draft-unavailable';
+// 'draft-device-waiting': Windows' list of sources with the waiting Android / Quest placeholder chosen.
+type Scenario = 'review' | 'recording-take-2' | 'recording-first' | 'processing' | 'error' | 'no-speech' | 'no-video' | 'window-closed' | 'draft' | 'draft-unavailable' | 'draft-device-waiting';
 interface Args { scenario: Scenario; compact: boolean; focused: boolean }
 
 function Workspace({ scenario, compact, focused: initiallyFocused }: Args) {
@@ -41,13 +55,14 @@ function Workspace({ scenario, compact, focused: initiallyFocused }: Args) {
   const [muted, setMuted] = useState(false);
   const [compactMode, setCompactMode] = useState(compact);
   const [menu, setMenu] = useState<CaptureMenu | null>(null);
-  const [sourceId, setSourceId] = useState(scenario === 'draft-unavailable' ? 'camera' : scenario === 'window-closed' ? 'window' : 'monitor:1');
+  const [sourceId, setSourceId] = useState(scenario === 'draft-unavailable' ? 'camera' : scenario === 'window-closed' ? 'window' : scenario === 'draft-device-waiting' ? deviceWaiting.id : 'monitor:1');
   const [microphoneId, setMicrophoneId] = useState('microphone');
   const [systemAudio, setSystemAudio] = useState(false);
   const [notice, setNotice] = useState('');
   const duration = scenario === 'processing' ? takeTwoStartMs : twoTakeSession.durationMs;
   const elapsed = take === 2 ? 8000 : 8200;
-  const source = sources.find(item => item.id === sourceId);
+  const listed = scenario === 'draft-device-waiting' ? windowsSources : sources;
+  const source = listed.find(item => item.id === sourceId);
 
   useEffect(() => {
     if (!playing) return;
@@ -72,7 +87,7 @@ function Workspace({ scenario, compact, focused: initiallyFocused }: Args) {
   const showTranscript = !draft && !focused && !compactMode;
 
   const bar = {
-    sources, source, systemAudio, onSelectSource: setSourceId, onSystemAudio: setSystemAudio,
+    sources: listed, source, systemAudio, onSelectSource: setSourceId, onSystemAudio: setSystemAudio,
     microphones, microphoneId, microphoneUnavailable: false, muted, menu, onMenu: setMenu, onSelectMicrophone: setMicrophoneId, onMuted: setMuted,
     onRefreshSources: () => setNotice('Refresh selected.'), onRefreshMicrophones: () => setNotice('Refresh selected.'), locked: false, busy: false,
   };
@@ -112,7 +127,7 @@ const meta = {
   title: 'Workspace/Media',
   component: Workspace,
   args: { scenario: 'review', compact: false, focused: false },
-  argTypes: { scenario: { control: 'select', options: ['review', 'recording-take-2', 'recording-first', 'processing', 'error', 'no-speech', 'no-video', 'window-closed', 'draft', 'draft-unavailable'] } },
+  argTypes: { scenario: { control: 'select', options: ['review', 'recording-take-2', 'recording-first', 'processing', 'error', 'no-speech', 'no-video', 'window-closed', 'draft', 'draft-unavailable', 'draft-device-waiting'] } },
   render: args => <Workspace key={`${args.scenario}-${args.compact}-${args.focused}`} {...args}/>,
   globals: { viewport: { value: 'desktop', isRotated: false } },
 } satisfies Meta<typeof Workspace>;
@@ -140,6 +155,30 @@ export const RecordMoreWindowClosedSmallWindow: Story = { args: { scenario: 'win
 export const Draft: Story = { args: { scenario: 'draft' } };
 export const DraftSourceUnavailable: Story = { args: { scenario: 'draft-unavailable' } };
 export const DraftCompactSize: Story = { args: { scenario: 'draft' }, globals: { viewport: { value: 'compact', isRotated: false } } };
+
+// The waiting placeholder's help sits in its own row, wholly in view with it, and the camera's row
+// starts below it: the help never covers another source, however far the list scrolls.
+const openSourcePicker: Story['play'] = async ({ canvasElement }) => {
+  const canvas = within(canvasElement);
+  await userEvent.click(canvas.getByRole('button', { name: deviceWaiting.name }));
+  const list = await canvas.findByRole('group', { name: 'Capture sources' });
+  const chosen = within(list).getByRole('button', { name: NAMES.unavailableSource(deviceWaiting.name) });
+  await waitFor(() => expect(chosen).toHaveFocus());
+  await expect(chosen).toHaveAccessibleDescription(deviceWaiting.detail!);
+  const help = within(chosen).getByText(deviceWaiting.detail!).getBoundingClientRect();
+  const row = chosen.getBoundingClientRect();
+  const view = list.getBoundingClientRect();
+  await expect(help.top >= view.top && help.bottom <= view.bottom && help.bottom <= row.bottom).toBe(true);
+  await expect(within(list).getByRole('button', { name: 'HD Pro Webcam C920' }).getBoundingClientRect().top).toBeGreaterThanOrEqual(row.bottom);
+  // A scroll stays where the reviewer puts it: placing the picker again does not reset it.
+  list.scrollTop = list.scrollHeight;
+  const end = list.scrollTop;
+  await new Promise(resolve => setTimeout(resolve, 200));
+  await expect(list.scrollTop).toBe(end);
+};
+export const SourcePickerDeviceWaiting: Story = { args: { scenario: 'draft-device-waiting' }, play: openSourcePicker };
+export const SourcePickerDeviceWaitingSmallWindow: Story = { args: { scenario: 'draft-device-waiting' }, globals: { viewport: { value: 'small', isRotated: false } }, play: openSourcePicker };
+export const SourcePickerDeviceWaitingDark: Story = { args: { scenario: 'draft-device-waiting' }, globals: { viewport: { value: 'small', isRotated: false }, theme: 'dark' }, play: openSourcePicker };
 
 export const ScrubWithKeyboard: Story = {
   play: async ({ canvasElement }) => {
