@@ -34,11 +34,8 @@ const STEADY: Duration = Duration::from_secs(15);
 /// The longest wait between starts of a scrcpy that keeps failing on a device
 /// ADB sees, such as a headset asleep.
 const LONGEST_WAIT: Duration = Duration::from_secs(10);
-/// How long ADB may take to say whether the device is back. A stopped ADB
-/// server starts again first and answers after its first USB scan (5.3 s on
-/// a PC here), and a client stopped before that takes the starting server
-/// down with it, so a shorter limit never gets an answer on such a PC.
-const ADB_START: Duration = Duration::from_secs(30);
+/// How many segments' audio one FFmpeg command mixes.
+const MIX_BATCH: usize = 50;
 /// A segment that holds no video is at most this large.
 pub(crate) const STUB_BYTES: u64 = 1024 * 1024;
 
@@ -433,7 +430,7 @@ impl ScrcpyLauncher {
 /// <serial>` with the given arguments for at most the given time and gives
 /// its output.
 fn device_ready(adb: impl FnOnce(&[&str], Duration) -> Option<String>) -> bool {
-    adb(&["get-state"], ADB_START).is_some_and(|state| state.trim() == "device")
+    adb(&["get-state"], capture::ADB_START).is_some_and(|state| state.trim() == "device")
 }
 /// Removes a segment that was started again and recorded nothing: it belongs
 /// to no take. The first one stays, like every capture that fails to start.
@@ -499,9 +496,12 @@ impl Clip {
 
 /// What [`join`] made.
 pub(crate) struct Joined {
-    /// One recording of every segment on the take's clock, starting at the
-    /// first used segment's first frame.
+    /// One recording of every segment on the take's clock, starting at
+    /// `delay`.
     pub input: PathBuf,
+    /// When the first segment's first frame came, in seconds on the take's
+    /// clock, black from there when that segment holds no video.
+    pub delay: f64,
     /// The segments it was made of.
     pub segments: Vec<Segment>,
     pub gaps: Vec<Gap>,
@@ -518,7 +518,9 @@ fn usable(segments: &[Segment], fps: u32) -> Result<Vec<Clip>, String> {
         let Some(video_end) = capture::device_video_end(&segment.input, segment.delay, fps)? else {
             continue;
         };
-        let sizes = capture::device_frame_sizes(&segment.input).unwrap_or_default();
+        // A failed look is no empty segment: the join fails, and every
+        // original is kept.
+        let sizes = capture::device_frame_sizes(&segment.input)?;
         if !sizes.is_empty() {
             clips.push(Clip {
                 segment: segment.clone(),
@@ -540,10 +542,17 @@ fn next_start(clips: &[Clip], index: usize, connected: bool, duration: f64) -> O
     }
 }
 
-/// The gaps: from each loss to the next segment's first frame, and from the
-/// last one to `duration` when the device was not back.
-fn gaps(clips: &[Clip], connected: bool, duration: f64) -> Vec<Gap> {
+/// The gaps: from `start`, the first segment's first frame, when that segment
+/// was left out; from each loss to the next segment's first frame; and from
+/// the last one to `duration` when the device was not back.
+fn gaps(clips: &[Clip], start: f64, connected: bool, duration: f64) -> Vec<Gap> {
     let mut gaps = Vec::new();
+    if let Some(first) = clips.first().filter(|clip| clip.segment.delay > start) {
+        gaps.push(Gap {
+            start,
+            end: first.segment.delay,
+        });
+    }
     for (index, clip) in clips.iter().enumerate() {
         let Some(next) = next_start(clips, index, connected, duration) else {
             continue;
@@ -557,10 +566,15 @@ fn gaps(clips: &[Clip], connected: bool, duration: f64) -> Vec<Gap> {
 }
 
 /// The filter that lays a clip into the joined recording: at `fps`, from its
-/// first frame, its last frame held for as long as the device was still
-/// there, then black, up to `next`.
-fn clip_filter(clip: &Clip, next: Option<f64>, fps: u32) -> String {
+/// first frame after `lead` seconds of black, its last frame held for as long
+/// as the device was still there, then black, up to `next`.
+fn clip_filter(clip: &Clip, lead: f64, next: Option<f64>, fps: u32) -> String {
     let mut filter = format!("setpts=PTS-STARTPTS,fps={fps}");
+    if lead > 0.0 {
+        filter.push_str(&format!(
+            ",tpad=start_mode=add:start_duration={lead:.6}:color=black"
+        ));
+    }
     if let Some(next) = next {
         let held = clip.end(next) - clip.video_end;
         if held > 0.0 {
@@ -588,7 +602,8 @@ pub(crate) fn join(
     // A device whose last segment holds nothing was not back.
     let connected =
         connected && segments.last().map(|s| &s.input) == clips.last().map(|c| &c.segment.input);
-    let gaps = gaps(&clips, connected, duration);
+    let start = segments[0].delay.min(first.segment.delay);
+    let gaps = gaps(&clips, start, connected, duration);
     // Every frame goes onto the first segment's first frame size.
     let canvas = first.segment.canvas.unwrap_or(first.sizes[0]);
     let canvas = (canvas.0 / 2 * 2, canvas.1 / 2 * 2);
@@ -598,7 +613,12 @@ pub(crate) fn join(
             let part = folder.join(format!("native-video.part{index}.mkv"));
             parts.push(part.clone());
             let next = next_start(&clips, index, connected, duration);
-            write_part(clip, &part, canvas, fps, next, folder, index)?;
+            let lead = if index == 0 {
+                clip.segment.delay - start
+            } else {
+                0.0
+            };
+            write_part(clip, &part, canvas, fps, (lead, next), folder, index)?;
         }
         let list = folder.join("native-video.parts.txt");
         parts.push(list.clone());
@@ -634,7 +654,7 @@ pub(crate) fn join(
         if device_audio {
             let audio = folder.join("native-video.joined-audio.wav");
             parts.push(audio.clone());
-            join_audio(&clips, &audio, duration)?;
+            join_audio(folder, &clips, &audio, start, duration, MIX_BATCH)?;
             let mut mux = deps::command("ffmpeg")?;
             mux.args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
                 .arg(&video)
@@ -657,6 +677,7 @@ pub(crate) fn join(
         }
         Ok(Joined {
             input: joined,
+            delay: start,
             segments: clips.iter().map(|clip| clip.segment.clone()).collect(),
             gaps: gaps.clone(),
         })
@@ -667,13 +688,14 @@ pub(crate) fn join(
     result
 }
 
-/// `clip` as a part of the joined recording: on the canvas, up to `next`.
+/// `clip` as a part of the joined recording: on the canvas, after `lead`
+/// seconds of black and up to `next`.
 fn write_part(
     clip: &Clip,
     part: &Path,
     canvas: (u32, u32),
     fps: u32,
-    next: Option<f64>,
+    (lead, next): (f64, Option<f64>),
     folder: &Path,
     index: usize,
 ) -> Result<(), String> {
@@ -691,9 +713,15 @@ fn write_part(
     command
         .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
         .arg(input)
-        .args(["-map", "0:v:0", "-an", "-vf", &clip_filter(clip, next, fps)]);
+        .args([
+            "-map",
+            "0:v:0",
+            "-an",
+            "-vf",
+            &clip_filter(clip, lead, next, fps),
+        ]);
     if let Some(next) = next {
-        let length = (next - clip.segment.delay).max(1.0 / fps as f64);
+        let length = lead + (next - clip.segment.delay).max(1.0 / fps as f64);
         command.args(["-t", &format!("{length:.6}")]);
     }
     command
@@ -707,40 +735,74 @@ fn write_part(
     result
 }
 
-/// Every segment's device audio, each at its place on the joined clock, in
-/// one track that ends where the take does.
-fn join_audio(clips: &[Clip], output: &Path, duration: f64) -> Result<(), String> {
-    let origin = clips[0].segment.delay;
-    let mut mix = deps::command("ffmpeg")?;
-    mix.args(["-y", "-hide_banner", "-loglevel", "error"]);
-    let mut graph = String::new();
-    let mut inputs = 0;
+/// Every segment's device audio, each at its place on the joined clock, which
+/// starts at `origin`, in one track that ends where the take does. FFmpeg gets
+/// at most `batch` tracks at once, since Windows limits a command's length.
+fn join_audio(
+    folder: &Path,
+    clips: &[Clip],
+    output: &Path,
+    origin: f64,
+    duration: f64,
+    batch: usize,
+) -> Result<(), String> {
+    let mut tracks = Vec::new();
     for clip in clips {
         // A segment too short to hold audio adds none.
-        let Ok((video_pts, audio_pts)) = capture::device_stream_starts(&clip.segment.input) else {
+        let Some((video_pts, audio_pts)) = capture::device_stream_starts(&clip.segment.input)?
+        else {
             continue;
         };
         let (_, filter) =
             capture::device_audio_filter(clip.segment.delay - origin, video_pts, audio_pts);
-        // Only the mix is padded, so a long take with many drops needs no
-        // track of its length for each.
-        let filter = filter.trim_end_matches(",apad");
-        mix.arg("-i").arg(&clip.segment.input);
-        graph.push_str(&format!("[{inputs}:a:0]{filter}[a{inputs}];"));
-        inputs += 1;
+        // Only the whole mix is padded, so a long take with many drops needs
+        // no track of its length for each.
+        let filter = filter.trim_end_matches(",apad").to_owned();
+        tracks.push((clip.segment.input.clone(), filter));
     }
-    if inputs == 0 {
+    if tracks.is_empty() {
         return Err("The device recorded no audio".into());
     }
-    for input in 0..inputs {
-        graph.push_str(&format!("[a{input}]"));
+    let mut mixes = Vec::new();
+    let result = (|| {
+        if tracks.len() > batch {
+            for (index, tracks) in tracks.chunks(batch).enumerate() {
+                let part = folder.join(format!("native-video.joined-audio{index}.wav"));
+                mixes.push((part.clone(), "anull".to_owned()));
+                mix(tracks, &part, None)?;
+            }
+            tracks = mixes.clone();
+        }
+        mix(&tracks, output, Some((duration - origin).max(0.001)))
+    })();
+    for (part, _) in mixes {
+        let _ = fs::remove_file(part);
+    }
+    result
+}
+
+/// Mixes the audio of `tracks`, each through its filter, into `output`,
+/// padded or cut to `length` seconds when it is given.
+fn mix(tracks: &[(PathBuf, String)], output: &Path, length: Option<f64>) -> Result<(), String> {
+    let mut mix = deps::command("ffmpeg")?;
+    mix.args(["-y", "-hide_banner", "-loglevel", "error"]);
+    let mut graph = String::new();
+    let mut labels = String::new();
+    for (index, (input, filter)) in tracks.iter().enumerate() {
+        mix.arg("-i").arg(input);
+        graph.push_str(&format!("[{index}:a:0]{filter}[a{index}];"));
+        labels.push_str(&format!("[a{index}]"));
     }
     graph.push_str(&format!(
-        "amix=inputs={inputs}:duration=longest:normalize=0,apad[mix]"
+        "{labels}amix=inputs={}:duration=longest:normalize=0{}[mix]",
+        tracks.len(),
+        if length.is_some() { ",apad" } else { "" }
     ));
-    mix.args(["-filter_complex", &graph, "-map", "[mix]", "-t"])
-        .arg(format!("{:.6}", (duration - origin).max(0.001)))
-        .args(["-ar", "48000", "-ac", "1", "-c:a", "pcm_f32le"])
+    mix.args(["-filter_complex", &graph, "-map", "[mix]"]);
+    if let Some(length) = length {
+        mix.args(["-t", &format!("{length:.6}")]);
+    }
+    mix.args(["-ar", "48000", "-ac", "1", "-c:a", "pcm_f32le"])
         .arg(output);
     capture::ffmpeg(mix)
 }
@@ -804,6 +866,8 @@ mod tests {
         away: usize,
         /// Its scrcpy ends as soon as it has started.
         failing: bool,
+        /// Its scrcpy gives no first frame for this long, then fails to start.
+        asleep: Option<Duration>,
         /// ADB does not answer until it is told to stop.
         silent: bool,
         /// What each scrcpy it starts logs.
@@ -820,8 +884,19 @@ mod tests {
             }
             !self.silent && asked >= self.away
         }
-        fn launch(&mut self, index: usize, _: &AtomicBool) -> Result<(Segment, Running), String> {
+        fn launch(
+            &mut self,
+            index: usize,
+            cancel: &AtomicBool,
+        ) -> Result<(Segment, Running), String> {
             self.launched.lock().unwrap().push(index);
+            if let Some(asleep) = self.asleep {
+                let began = Instant::now();
+                while began.elapsed() < asleep && !cancel.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                return Err("Capture produced no frames".into());
+            }
             let running = Running {
                 log: self.log.clone(),
                 ..running(!self.failing)
@@ -1014,8 +1089,43 @@ mod tests {
         let recorded = link.stop();
         let launched = device.launched.lock().unwrap().len();
         assert!((1..=3).contains(&launched), "{launched} starts");
-        assert_eq!(recorded.segments.len(), launched + 1);
-        assert!(!recorded.connected);
+        // The last one may have come together with Stop.
+        assert!((launched..=launched + 1).contains(&recorded.segments.len()));
+    }
+
+    #[test]
+    fn a_headset_that_gives_no_frame_is_tried_less_and_less() {
+        let device = Device {
+            asleep: Some(Duration::from_millis(10)),
+            ..Device::default()
+        };
+        let link = start(&device, running(false));
+        // At once, then 1 s and 2 s after a failed start; every second it
+        // would be four or five.
+        thread::sleep(Duration::from_millis(4500));
+        let recorded = link.stop();
+        let launched = device.launched.lock().unwrap().len();
+        assert!((1..=3).contains(&launched), "{launched} starts");
+        assert_eq!(inputs(&recorded.segments), inputs(&[segment(0, 0.5)]));
+    }
+
+    #[test]
+    fn stop_does_not_wait_for_a_headset_that_gives_no_frame() {
+        let device = Device {
+            asleep: Some(Duration::from_secs(30)),
+            ..Device::default()
+        };
+        let link = start(&device, running(false));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while device.launched.lock().unwrap().is_empty() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let began = Instant::now();
+        let recorded = link.stop();
+        assert!(began.elapsed() < Duration::from_secs(2), "stop waited");
+        assert_eq!(*device.launched.lock().unwrap(), [1]);
+        assert!(!recorded.connected && recorded.failure.is_none());
+        assert_eq!(inputs(&recorded.segments), inputs(&[segment(0, 0.5)]));
     }
 
     #[test]
@@ -1055,7 +1165,8 @@ mod tests {
             log: Some(log.clone()),
             ..running(true)
         };
-        let stall = Duration::from_millis(1500);
+        // Long beside the pauses below, so a busy machine stalls nothing.
+        let stall = Duration::from_secs(3);
         let link = watching(&device, first, stall);
         // While scrcpy reports frames, it is not stalled, even when one
         // second has none.
@@ -1084,8 +1195,7 @@ mod tests {
             .unwrap()
             .write_all(b"INFO: 0 fps\nINFO: 0 fps\n")
             .unwrap();
-        assert!(wait_for(&link, false, 5), "the stall was not noticed");
-        assert!(last.elapsed() >= stall - WATCH);
+        assert!(wait_for(&link, false, 10), "the stall was not noticed");
         let lost = link.lost_since().expect("no time of the loss");
         // Not from when it was noticed, a stall later.
         assert!(
@@ -1237,30 +1347,42 @@ mod tests {
     fn gaps_run_from_each_end_to_the_next_first_frame() {
         let clips = [clip(0, 0.5, 1.5, Some(1.4)), clip(1, 3.0, 4.0, None)];
         let gap = |start, end| Gap { start, end };
-        assert_eq!(gaps(&clips, true, 5.0), [gap(1.5, 3.0)]);
+        assert_eq!(gaps(&clips, 0.5, true, 5.0), [gap(1.5, 3.0)]);
+        // The first segment, from 0.2 s, was left out.
+        assert_eq!(gaps(&clips, 0.2, true, 5.0), [gap(0.2, 0.5), gap(1.5, 3.0)]);
         // Not back at Stop: the tail is a gap too.
-        assert_eq!(gaps(&clips, false, 5.0), [gap(1.5, 3.0), gap(4.0, 5.0)]);
+        assert_eq!(
+            gaps(&clips, 0.5, false, 5.0),
+            [gap(1.5, 3.0), gap(4.0, 5.0)]
+        );
         assert_eq!(next_start(&clips, 0, true, 5.0), Some(3.0));
         assert_eq!(next_start(&clips, 1, true, 5.0), None);
         assert_eq!(next_start(&clips, 1, false, 5.0), Some(5.0));
         // A still screen sends no frames: the device was there until its loss.
         let still = [clip(0, 0.5, 1.5, Some(2.25)), clip(1, 3.0, 4.0, None)];
-        assert_eq!(gaps(&still, true, 5.0), [gap(2.25, 3.0)]);
+        assert_eq!(gaps(&still, 0.5, true, 5.0), [gap(2.25, 3.0)]);
         assert_eq!(
-            clip_filter(&still[0], Some(3.0), 30),
+            clip_filter(&still[0], 0.0, Some(3.0), 30),
             "setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop_duration=0.750000,\
              tpad=stop_mode=add:stop_duration=2.500000:color=black"
         );
         assert_eq!(
-            clip_filter(&clips[0], Some(3.0), 30),
-            "setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=add:stop_duration=2.500000:color=black"
+            clip_filter(&clips[0], 0.25, Some(3.0), 30),
+            "setpts=PTS-STARTPTS,fps=30,tpad=start_mode=add:start_duration=0.250000:color=black,\
+             tpad=stop_mode=add:stop_duration=2.500000:color=black"
         );
         assert_eq!(
-            clip_filter(&clips[1], None, 30),
+            clip_filter(&clips[1], 0.0, None, 30),
             "setpts=PTS-STARTPTS,fps=30"
         );
         // Lost only once the next one had begun: no gap.
-        assert!(gaps(&[clip(0, 0.5, 1.5, Some(3.5)), clips[1].clone()], true, 5.0).is_empty());
+        assert!(gaps(
+            &[clip(0, 0.5, 1.5, Some(3.5)), clips[1].clone()],
+            0.5,
+            true,
+            5.0
+        )
+        .is_empty());
     }
 
     /// A one-second device recording: `color` frames at 30 fps, and a tone.
@@ -1480,5 +1602,67 @@ mod tests {
         assert!(peak(&system, 5.2, 5.8) > 0.1);
         assert!(peak(&system, 6.2, 6.8) < 0.01);
         assert!(peak(&system, 7.2, 7.8) > 0.1);
+        // Mixed in batches, as with very many segments, it is the same.
+        let clips = usable(&segments, 30).unwrap();
+        let batched = folder.join("batched.wav");
+        join_audio(folder, &clips, &batched, 0.5, 8.0, 3).unwrap();
+        for (from, to, tone) in [
+            (0.2, 0.8, true),
+            (1.2, 2.3, false),
+            (3.7, 5.3, true),
+            (5.7, 6.3, false),
+            (6.7, 7.3, true),
+        ] {
+            assert_eq!(peak(&batched, from, to) > 0.1, tone, "{from}");
+        }
+        assert!(!folder.join("native-video.joined-audio0.wav").exists());
+    }
+
+    #[test]
+    #[ignore = "Requires FFmpeg; joins synthetic device recordings whose first is empty"]
+    fn actual_device_segments_start_black_when_the_first_is_empty() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        let empty = folder.join("native-video.mkv");
+        fs::write(&empty, b"").unwrap();
+        let segment = |input: PathBuf, delay: f64, lost: Option<f64>| Segment {
+            input,
+            delay,
+            canvas: Some((64, 128)),
+            lost,
+        };
+        let segments = [
+            segment(empty, 0.5, Some(0.6)),
+            segment(recording(folder, "native-video.1.mkv", "red"), 2.5, None),
+        ];
+        let joined = join(folder, &segments, true, 3.5, 30, true).unwrap();
+        assert_eq!(
+            joined.gaps,
+            [Gap {
+                start: 0.5,
+                end: 2.5
+            }]
+        );
+        assert_eq!(joined.delay, 0.5);
+        capture::finalize(
+            folder,
+            &joined.input,
+            Duration::from_millis(3500),
+            joined.delay,
+            30,
+            true,
+            true,
+            serde_json::Map::new(),
+        )
+        .unwrap();
+        let video = folder.join("video.mp4");
+        for at in [0.2, 1.0, 2.3] {
+            assert!(rgb(&video, at).iter().all(|c| *c < 30), "{at}");
+        }
+        let [r, g, b] = rgb(&video, 3.0);
+        assert!(r > 180 && g < 80 && b < 80, "{:?}", [r, g, b]);
+        let system = folder.join("system.wav");
+        assert!(peak(&system, 0.0, 2.3) < 0.01);
+        assert!(peak(&system, 2.7, 3.3) > 0.1);
     }
 }

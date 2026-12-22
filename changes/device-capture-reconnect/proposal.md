@@ -43,9 +43,10 @@ out at the end. This Quest dropped 35 times that day behind a dock, so drops are
 
 ## Calls for the owner
 
-- ADB is asked about once a second, and scrcpy is watched every 200 ms; a drop is heard within a
-  quarter second and a returning device is recorded within about a second of ADB seeing it, plus
-  scrcpy's start. Slower polling saves nothing that matters.
+- ADB is asked about once a second, and scrcpy is watched every 200 ms. A drop is heard within
+  about a second of scrcpy noticing it, since the app reads the status every 700 ms, and a
+  returning device is recorded within about a second of ADB seeing it, plus scrcpy's start. Slower
+  polling saves nothing that matters.
 - A scrcpy that keeps failing on a device ADB sees is started again at once, then after 1, 2, 4, 8
   and at most 10 seconds, so a headset asleep is not asked every second for a whole take.
 - A phone's last frame stays on screen until the phone was lost, since it sends no frames while its

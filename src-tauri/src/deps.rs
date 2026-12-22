@@ -102,10 +102,47 @@ pub(crate) fn locate(name: &str) -> Result<PathBuf, String> {
     ))
 }
 pub fn command(name: &str) -> Result<Command, String> {
-    Ok(windowless(Command::new(tool(name)?)))
+    Ok(for_tool(Command::new(tool(name)?)))
 }
-/// `cmd`, opening no console window on Windows.
-fn windowless(cmd: Command) -> Command {
+/// Keeps this process's standard input, output and error from the processes
+/// its children start, once per process. Windows hands a child every handle
+/// that may be inherited, and the ADB server an `adb` command starts outlives
+/// that command: holding `cue`'s standard output, it would keep a program
+/// reading that output waiting until the server ended. A child given these
+/// handles still gets them, as Rust duplicates them for it.
+fn keep_standard_handles_from_descendants() {
+    #[cfg(windows)]
+    {
+        static KEPT: std::sync::Once = std::sync::Once::new();
+        KEPT.call_once(keep_standard_handles);
+    }
+}
+#[cfg(windows)]
+fn keep_standard_handles() {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStdHandle(id: u32) -> *mut c_void;
+        fn SetHandleInformation(handle: *mut c_void, mask: u32, flags: u32) -> i32;
+    }
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    // STD_INPUT_HANDLE, STD_OUTPUT_HANDLE and STD_ERROR_HANDLE.
+    for id in [-10i32, -11, -12] {
+        // SAFETY: GetStdHandle returns null, INVALID_HANDLE_VALUE or a
+        // handle of this process; only the last is changed, and only
+        // whether children inherit it.
+        unsafe {
+            let handle = GetStdHandle(id as u32);
+            if !handle.is_null() && handle as isize != -1 {
+                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
+    }
+}
+/// `cmd` running an external tool: it opens no console window on Windows,
+/// and what it starts cannot inherit this process's standard handles.
+fn for_tool(cmd: Command) -> Command {
+    keep_standard_handles_from_descendants();
     #[cfg(windows)]
     let cmd = {
         use std::os::windows::process::CommandExt;
@@ -133,7 +170,7 @@ fn card_build_beside(binary: &Path) -> Option<PathBuf> {
 pub fn card_command() -> Result<Command, String> {
     let build =
         card_build().ok_or("The graphics card build of the speech runtime is not installed.")?;
-    Ok(windowless(Command::new(build)))
+    Ok(for_tool(Command::new(build)))
 }
 /// A Whisper model the app installs: its file in `<root>/models`, its exact
 /// size and SHA-256, and its alignment heads preset.
@@ -797,12 +834,7 @@ pub fn install_transcription() -> Result<SetupStatus, String> {
                 }
             }
             for name in ["whisper-cli.exe", "whisper-vad-speech-segments.exe"] {
-                let mut check = Command::new(staging.join(name));
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    check.creation_flags(0x08000000);
-                }
+                let mut check = for_tool(Command::new(staging.join(name)));
                 if !check
                     .arg("-h")
                     .output()
@@ -1848,6 +1880,83 @@ fn display_adapters() -> Vec<Adapter> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How long the process the handle fixture starts lives on after it.
+    #[cfg(windows)]
+    const LINGER: Duration = Duration::from_secs(3);
+    /// Runs this test binary's `standard_handle_subprocess_fixture` in `mode`
+    /// with its standard output piped here, and returns that output and how
+    /// long the pipe stayed open after the fixture had exited.
+    #[cfg(windows)]
+    fn run_handle_fixture(mode: &str) -> (String, Duration) {
+        use std::process::Stdio;
+        let data = tempfile::tempdir().unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "deps::tests::standard_handle_subprocess_fixture",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("CUEREVIEW_HANDLE_FIXTURE", mode)
+            .env("CUEREVIEW_DATA_DIR", data.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        // The fixture writes a few hundred bytes, well within the pipe's buffer.
+        assert!(child.wait().unwrap().success());
+        let exited = std::time::Instant::now();
+        let mut text = String::new();
+        stdout.read_to_string(&mut text).unwrap();
+        (text, exited.elapsed())
+    }
+    /// Starts a process that outlives this one, as `adb` starts its server:
+    /// through [`command`] in mode `tool`, and through a plain `Command` in
+    /// mode `plain`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Private subprocess fixture; invoked only by the standard handle tests"]
+    #[allow(
+        clippy::zombie_processes,
+        reason = "the process it starts must outlive it, as the ADB server outlives `adb`"
+    )]
+    fn standard_handle_subprocess_fixture() {
+        let mut lingering = match std::env::var("CUEREVIEW_HANDLE_FIXTURE").as_deref() {
+            Ok("tool") => command("ping").unwrap(),
+            Ok("plain") => Command::new("ping"),
+            Err(std::env::VarError::NotPresent) => return,
+            _ => panic!("The standard handle fixture needs a recognized explicit mode"),
+        };
+        // Given none of this process's standard handles, it can only hold
+        // them by inheriting them, as the ADB server did.
+        lingering
+            .args(["-n", "4", "127.0.0.1"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        println!("started a lingering process");
+    }
+    #[cfg(windows)]
+    #[test]
+    fn a_process_a_tool_starts_does_not_hold_our_output_open() {
+        let (output, held) = run_handle_fixture("tool");
+        assert!(output.contains("started a lingering process"), "{output}");
+        assert!(held < LINGER / 2, "the output stayed open for {held:?}");
+    }
+    /// The fixture shows the problem: a process started without [`command`]
+    /// holds the output open as long as the process it started lives.
+    #[cfg(windows)]
+    #[test]
+    fn a_process_started_by_a_child_holds_inherited_output_open() {
+        let (output, held) = run_handle_fixture("plain");
+        assert!(output.contains("started a lingering process"), "{output}");
+        assert!(held > LINGER / 2, "the output closed after {held:?}");
+    }
 
     fn runtime(with_vector: bool) -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();

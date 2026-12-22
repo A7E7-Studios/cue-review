@@ -50,8 +50,11 @@ review.
 #### Scenario: The device is back but cannot be recorded
 - **GIVEN** a take records a device that dropped off USB
 - **WHEN** ADB sees the device again but recording it keeps failing, as with a headset asleep
-- **THEN** the app keeps trying, at most every ten seconds, and stopping the take does not wait for it
+- **THEN** the app keeps trying, waiting longer after each failure, up to ten seconds
+- **AND** stopping the take does not wait for it
 - **PROOF** test: src-tauri/src/device_link.rs::tests::a_scrcpy_that_keeps_failing_is_started_less_and_less
+- **PROOF** test: src-tauri/src/device_link.rs::tests::a_headset_that_gives_no_frame_is_tried_less_and_less
+- **PROOF** test: src-tauri/src/device_link.rs::tests::stop_does_not_wait_for_a_headset_that_gives_no_frame
 - **PROOF** test: src-tauri/src/device_link.rs::tests::stop_does_not_wait_for_adb
 
 #### Scenario: The device is not back before Stop
@@ -102,6 +105,12 @@ and an agent taking a frame there would treat it as what the device showed.
 - **AND** the device's audio, when the take records it, stays in step with its video on both sides
 - **PROOF** test: src-tauri/src/device_link.rs::tests::actual_device_segments_black_out_the_gaps
 - **PROOF** desk: open
+
+#### Scenario: The device drops before it recorded anything
+- **GIVEN** a take whose device was lost right after the take started, before its first frame was saved
+- **WHEN** the device is back and recorded into the same take
+- **THEN** the video is black until its first recorded frame, and that time counts as missing
+- **PROOF** test: src-tauri/src/device_link.rs::tests::actual_device_segments_start_black_when_the_first_is_empty
 
 #### Scenario: A phone whose screen stood still before the drop
 - **GIVEN** a take records a phone, which sends no frames while nothing on its screen changes
