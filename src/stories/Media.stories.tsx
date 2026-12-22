@@ -34,6 +34,8 @@ const windowsSources: CaptureSource[] = [
   { id: 'camera:c920', name: 'HD Pro Webcam C920', kind: 'camera', available: true },
 ];
 const microphones = [{ id: 'microphone', name: 'Studio microphone' }, { id: 'headset', name: 'Headset microphone' }];
+// What the backend says when the device a preview shows is gone.
+const PREVIEW_ENDED = 'Preview stream ended. Check that the source is connected and available.';
 const takeOneSegments = twoTakeTranscript.segments.filter(segment => segment.startMs < takeTwoStartMs);
 const recordingTakeTwo: Transcript = { takes: [{ index: 1, startMs: 0 }], segments: [...takeOneSegments, ...takeTwoLiveTranscript.segments] };
 
@@ -117,9 +119,9 @@ function Workspace({ scenario, compact, focused: initiallyFocused }: Args) {
         deviceVideoMissingMs={scenario === 'device-gap' ? 12000 : undefined}/>
       <MediaStage mode={recording ? 'recording' : draft ? 'draft' : 'review'} focused={focused} sourceName={sourceName}
         previewUrl={((recording && scenario !== 'recording-reconnecting') || scenario === 'draft') ? sample : undefined}
-        previewError={scenario === 'recording-reconnecting' ? 'Preview stream ended. Check that the source is connected and available.' : undefined}
+        previewError={scenario === 'recording-reconnecting' ? PREVIEW_ENDED : undefined}
         onRetryPreview={() => setNotice('Retry selected.')}
-        empty={draft ? captureEmptyState({ source }) : reviewEmptyState({ processing: scenario === 'processing' })}
+        empty={draft || recording ? captureEmptyState({ source, previewError: scenario === 'recording-reconnecting' ? PREVIEW_ENDED : undefined }) : reviewEmptyState({ processing: scenario === 'processing' })}
         videoSrc={playable ? sample : undefined} videoProps={{ poster: sample, onClick: () => setPlaying(value => !value) }}>
         {controls}
       </MediaStage>
