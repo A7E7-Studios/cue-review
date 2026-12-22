@@ -157,7 +157,7 @@ export const backend = {
   /** Starts measuring the devices again in the background and returns the status, now `measuring`. Rejects with a message to show while a recording runs. */
   testSpeechDevices: () => call<SpeechDevice>('test_speech_devices'),
   status: () => call<RecordingStatus>('get_recording_status'),
-  /** Flashes the app's taskbar button (on macOS, bounces its Dock icon) while `on`; `false` stops it. */
+  /** `true` flashes the app's taskbar button until it comes to the front (on macOS, bounces its Dock icon once); `false` stops the flash. */
   attention: (on: boolean) => call<void>('request_attention', { on }),
   start: (projectId: string|null, name: string|null, sourceId: string, microphoneId: string | null, systemAudio: boolean, muted: boolean) => call<Session>('start_recording', { projectId, name, sourceId, microphoneId, systemAudio, muted }),
   stop: () => call<Session>('stop_recording'),

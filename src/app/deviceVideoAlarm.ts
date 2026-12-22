@@ -38,10 +38,11 @@ export interface DeviceVideoAlarmState { alarming: boolean; dismissed: boolean }
 export interface DeviceVideoAlarm {
   /**
    * Takes the status's `device` after each poll: a loss starts the alarm's countdown, the video's return ends the alarm.
-   * `lostForMs` is how long the video has already been lost, which the countdown leaves out; a loss noticed later than
-   * ALARM_AFTER_MS (a stalled stream) alarms at once.
+   * `lostAtMs` and `elapsedMs` are the last frame and now on the take's clock: the countdown leaves out the time between
+   * them, so a loss noticed later than ALARM_AFTER_MS (a stalled stream) alarms at once. A `lostAtMs` other than before is
+   * a new loss, whose return in between no poll saw.
    */
-  update(device: DeviceLink | undefined, lostForMs?: number): void;
+  update(device: DeviceLink | undefined, lostAtMs?: number, elapsedMs?: number): void;
   /** Silences the alarm and the flash until the next loss; the banner stays until the video is back. */
   dismiss(): void;
   /** Ends the alarm and the flash, and closes the audio context. */
@@ -49,7 +50,10 @@ export interface DeviceVideoAlarm {
 }
 
 export interface DeviceVideoAlarmOptions {
-  /** Flashes the app's taskbar button while `true`, and stops it at `false`. */
+  /**
+   * `true` flashes the app's taskbar button, `false` stops it. Asked again with each alarm, since the system ignores it
+   * while the app is in front and ends the flash once it comes there.
+   */
   attention: (on: boolean) => void;
   /** Called with the new state at each change. */
   onChange: (state: DeviceVideoAlarmState) => void;
@@ -64,6 +68,7 @@ export interface DeviceVideoAlarmOptions {
  */
 export function createDeviceVideoAlarm({ attention, onChange, createContext = () => new AudioContext() }: DeviceVideoAlarmOptions): DeviceVideoAlarm {
   let lost = false;
+  let lostAt: number | undefined;
   let alarming = false;
   let dismissed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -78,7 +83,7 @@ export function createDeviceVideoAlarm({ attention, onChange, createContext = ()
       // No audio output: the banner and the flash still show it.
     }
   };
-  const ring = () => { sound(); timer = setTimeout(ring, ALARM_EVERY_MS); };
+  const ring = () => { attention(true); sound(); timer = setTimeout(ring, ALARM_EVERY_MS); };
   /** Ends this loss's alarm; the flash stops if it still runs. */
   const end = () => {
     cancel();
@@ -89,12 +94,15 @@ export function createDeviceVideoAlarm({ attention, onChange, createContext = ()
     if (changed) onChange({ alarming, dismissed });
   };
   return {
-    update(device, lostForMs = 0) {
+    update(device, lostAtMs, elapsedMs = lostAtMs) {
       const now = device === 'reconnecting';
-      if (now === lost) return;
+      const again = now && lostAtMs !== undefined && lostAt !== undefined && lostAtMs !== lostAt;
+      lostAt = now ? lostAtMs ?? lostAt : undefined;
+      if (now === lost && !again) return;
       lost = now;
       end();
-      if (lost) timer = setTimeout(() => { alarming = true; onChange({ alarming, dismissed }); attention(true); ring(); }, Math.max(0, ALARM_AFTER_MS - Math.max(0, lostForMs)));
+      const lostForMs = Math.max(0, (elapsedMs ?? 0) - (lostAt ?? elapsedMs ?? 0));
+      if (lost) timer = setTimeout(() => { alarming = true; onChange({ alarming, dismissed }); ring(); }, Math.max(0, ALARM_AFTER_MS - lostForMs));
     },
     dismiss() {
       if (!alarming || dismissed) return;
@@ -104,7 +112,7 @@ export function createDeviceVideoAlarm({ attention, onChange, createContext = ()
       onChange({ alarming, dismissed });
     },
     dispose() {
-      lost = false;
+      lost = false; lostAt = undefined;
       end();
       void context?.close().catch(() => {});
       context = undefined;

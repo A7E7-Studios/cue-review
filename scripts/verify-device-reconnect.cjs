@@ -74,14 +74,17 @@ function toneScore(track, ms, tones) {
 }
 /**
  * What `toneScore` finds where no sound played: the highest score of each tone over 2 s stretches of the track that lie
- * at least 3 s from every change. The best of many windows is well above 1 on noise alone, so only a score clearly above
+ * at least 3 s from every change and while the device is there, since the alarm sounds while it is gone. The best of many windows is well above 1 on noise alone, so only a score clearly above
  * this one shows that the sound was heard.
  */
 function controlScore(track, changes, tones) {
   const end = track.samples.length / track.rate * 1000;
   const best = tones.map(() => null);
   for (let ms = 500; ms + 2000 < end; ms += 1000) {
-    if (changes.some(change => ms + 2000 > change - 3000 && ms < change + 3000)) continue;
+    if (changes.some(({ device, elapsedMs }, index) => {
+      const until = device === 'reconnecting' ? changes[index + 1]?.elapsedMs ?? Infinity : elapsedMs;
+      return ms + 2000 > elapsedMs - 3000 && ms < until + 3000;
+    })) continue;
     toneScore(track, ms, tones).forEach((score, index) => { best[index] = Math.max(best[index] ?? 0, score); });
   }
   return best;
@@ -242,8 +245,9 @@ function brightest(video, seconds) {
       const changes = result.timeline.filter(item => item.device);
       result.checks.sounds = {
         changes: changes.map(item => {
-          const tones = item.device === 'reconnecting' ? [659.25, 440] : [523.25, 783.99];
-          return { device: item.device, elapsedMs: item.elapsedMs, score: toneScore(track, item.elapsedMs - 500, tones), control: controlScore(track, changes.map(change => change.elapsedMs), tones) };
+          // The returned sound's second tone, G5, is the alarm's too, so only its first tells the two apart.
+          const tones = item.device === 'reconnecting' ? [659.25, 440] : [523.25];
+          return { device: item.device, elapsedMs: item.elapsedMs, score: toneScore(track, item.elapsedMs - 500, tones), control: controlScore(track, changes, tones) };
         }),
         note: 'Heard only through speakers the microphone picks up; a score that is not clearly above its control is inconclusive, not a failure.',
       };

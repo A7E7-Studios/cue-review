@@ -55,11 +55,12 @@ sleeping headset, a stalled stream) records a frozen frame with no signal at all
   Windows, where scrcpy reports its frames every second; for a phone and elsewhere, when the
   device was lost). Without a microphone the banner reads "· waiting for it to come back" instead,
   and while it is muted "· microphone muted".
-- The banner lies across the top of the preview, in place of the Live badge, in the record red
-  with white text, and pulses until Dismiss (it holds still under reduced motion). In compact mode it sits
+- The banner lies across the top of the preview, in place of the Live badge, in the alarm red
+  (`#B42318`) with white text, and its ring in the record red pulses until Dismiss (it holds still under reduced motion). In compact mode it sits
   above the dock.
-- The taskbar flash is Windows' attention flash: it does not start while CueReview is in front, and
-  it stops once CueReview comes to the front; on macOS the Dock icon bounces.
+- The taskbar flash is Windows' attention flash: it does not show while CueReview is in front,
+  and it is asked for again with each alarm, so it starts within 3 s of another window coming to the
+  front. On macOS the Dock icon bounces once with each alarm.
 - After Dismiss, the keyboard focus goes to the page and not to Stop, so a second press of Enter
   does not end the recording.
 - **The frame check judges a Quest only.** It carries out Q2 where it holds: a worn Quest draws

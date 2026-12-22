@@ -327,7 +327,7 @@ export default function App({ platform: requested, toneContext }: AppProps = {})
   const deviceVideoAlarm = useRef<VideoAlarm | null>(null);
   useEffect(() => {
     (deviceVideoAlarm.current ??= createDeviceVideoAlarm({ attention: on => void backend.attention(on).catch(() => {}), onChange: setVideoAlarm, createContext: toneContext }))
-      .update(status.device, status.deviceLostAtMs === undefined ? 0 : (status.elapsedMs ?? 0) - status.deviceLostAtMs);
+      .update(status.device, status.deviceLostAtMs, status.elapsedMs);
   }, [status.device, status.deviceLostAtMs, status.elapsedMs, toneContext]);
   useEffect(() => () => { deviceVideoAlarm.current?.dispose(); deviceVideoAlarm.current = null; }, []);
   // The preview's own stream ends with the device; once the device is recorded again, the preview starts again too.

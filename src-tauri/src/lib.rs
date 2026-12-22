@@ -1362,12 +1362,19 @@ async fn set_microphone_muted(s: CmdState<'_>, muted: bool) -> Result<(), String
     })
     .await
 }
-/// Flashes the app's taskbar button (on macOS, bounces its Dock icon) while
-/// `on`, for a device recording whose video is lost, and stops it otherwise.
+/// Flashes the app's taskbar button, for a device recording whose video is
+/// lost, until the app comes to the front or this is called without `on`. A
+/// Dock icon bounces once instead, since its lasting bounce cannot be stopped
+/// here. The system ignores it while the app is in front.
 #[tauri::command]
 fn request_attention(window: tauri::WebviewWindow, on: bool) -> Result<(), String> {
+    let attention = if cfg!(target_os = "macos") {
+        tauri::UserAttentionType::Informational
+    } else {
+        tauri::UserAttentionType::Critical
+    };
     window
-        .request_user_attention(on.then_some(tauri::UserAttentionType::Critical))
+        .request_user_attention(on.then_some(attention))
         .map_err(|e| e.to_string())
 }
 #[tauri::command]

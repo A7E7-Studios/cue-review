@@ -51,31 +51,34 @@ describe('device video alarm', () => {
     alarm.update('reconnecting');
     vi.advanceTimersByTime(2 * ALARM_EVERY_MS);
     expect(alarms()).toBe(3);
+    // The flash is asked for with each alarm: the system ignores it while the app is in front.
+    expect(attention.mock.calls).toEqual([[true], [true], [true]]);
     // The video is back: the alarm, the flash and the banner stop.
     alarm.update('connected');
     expect(states.at(-1)).toEqual({ alarming: false, dismissed: false });
-    expect(attention.mock.calls).toEqual([[true], [false]]);
+    expect(attention.mock.calls).toEqual([[true], [true], [true], [false]]);
     vi.advanceTimersByTime(10 * ALARM_EVERY_MS);
     expect(alarms()).toBe(3);
+    expect(attention).toHaveBeenCalledTimes(4);
   });
 
   it('counts from the last frame, not from when the loss was noticed', () => {
     const { alarm, alarms } = setup();
     // Noticed 1.2 s after the last frame: 1.8 s to go, whatever later polls say.
-    alarm.update('reconnecting', 1200);
-    alarm.update('reconnecting', 2200);
+    alarm.update('reconnecting', 60_000, 61_200);
+    alarm.update('reconnecting', 60_000, 62_200);
     vi.advanceTimersByTime(ALARM_AFTER_MS - 1200 - 1);
     expect(alarms()).toBe(0);
     vi.advanceTimersByTime(1);
     expect(alarms()).toBe(1);
     alarm.update('connected');
     // A stalled stream is noticed later than that: the alarm sounds at once.
-    alarm.update('reconnecting', 5400);
+    alarm.update('reconnecting', 80_000, 85_400);
     vi.advanceTimersByTime(0);
     expect(alarms()).toBe(2);
     alarm.update('connected');
     // A last frame dated after the poll counts as just lost.
-    alarm.update('reconnecting', -50);
+    alarm.update('reconnecting', 90_050, 90_000);
     vi.advanceTimersByTime(ALARM_AFTER_MS - 1);
     expect(alarms()).toBe(2);
     vi.advanceTimersByTime(1);
@@ -102,6 +105,24 @@ describe('device video alarm', () => {
     expect(states.at(-1)).toEqual({ alarming: true, dismissed: false });
     expect(attention.mock.calls.at(-1)).toEqual([true]);
     expect(alarms()).toBe(2);
+  });
+
+  it('alarms again for a second loss whose return no poll saw', () => {
+    const { alarm, alarms, attention, states } = setup();
+    alarm.update('reconnecting', 60_000, 60_500);
+    vi.advanceTimersByTime(ALARM_AFTER_MS);
+    alarm.dismiss();
+    // Back and lost again between two polls: only the time of the loss tells. A poll without one changes nothing.
+    alarm.update('reconnecting', undefined, 64_000);
+    expect(states.at(-1)).toEqual({ alarming: true, dismissed: true });
+    alarm.update('reconnecting', 64_500, 65_000);
+    expect(states.at(-1)).toEqual({ alarming: false, dismissed: false });
+    vi.advanceTimersByTime(ALARM_AFTER_MS - 500 - 1);
+    expect(alarms()).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(alarms()).toBe(2);
+    expect(attention.mock.calls.at(-1)).toEqual([true]);
+    expect(states.at(-1)).toEqual({ alarming: true, dismissed: false });
   });
 
   it('ends with the recording and when the app goes', () => {
