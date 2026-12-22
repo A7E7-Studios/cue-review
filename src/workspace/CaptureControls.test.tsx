@@ -93,6 +93,9 @@ describe('CaptureControls', () => {
     document.querySelector('.page')!.dispatchEvent(new Event('scroll'));
     expect(measured).toHaveBeenCalled();
     expect(list.scrollTop).toBe(240);
+    // The picker is still open, and its last source can be chosen.
+    await user.click(within(screen.getByRole('group', { name: 'Capture sources' })).getByRole('button', { name: 'Window 29' }));
+    expect(screen.getByRole('button', { name: 'Window 29' })).toHaveFocus();
   });
   it('moves through options with arrows, Home, End and typeahead, keeping one tab stop', async () => {
     const user = userEvent.setup();
