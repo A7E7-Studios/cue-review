@@ -58,8 +58,8 @@ export interface RecordingStatus { state: 'idle' | 'recording' | 'processing' | 
   transcriptRevision?: number;
   /**
    * The recorded device's link while an Android or Quest source records (`sourceId` starting `android:`): `reconnecting`
-   * from the moment it drops off USB, or its capture delivers no frame for 5 s, until its video resumes. Absent for other
-   * sources and when nothing records.
+   * from the moment it drops off USB, or a Quest's capture delivers no frame for 5 s, until its video resumes. Absent for
+   * other sources and when nothing records.
    */
   device?: DeviceLink;
   /** While `device` is `reconnecting`: when the device's last frame came, in ms on the take's clock like `elapsedMs`. */

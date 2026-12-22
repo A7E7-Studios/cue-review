@@ -2135,10 +2135,10 @@ describe('local setup recovery and request races', () => {
     status = { ...status, device: 'connected', deviceLostAtMs: undefined }; await poll();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByText('Live · Quest USB')).toBeVisible();
-    // A later loss alarms again, and its flash stops when the video is back.
-    status = { ...status, device: 'reconnecting', deviceLostAtMs: 600_000 }; await poll();
-    await wait(3000);
-    expect(await screen.findByRole('button', { name: NAMES.dismissAlarm })).toBeVisible();
+    // A later loss alarms again, at once when its last frame is already more than 3 s old (a stalled stream), and its
+    // flash stops when the video is back.
+    status = { ...status, device: 'reconnecting', elapsedMs: 605_400, deviceLostAtMs: 600_000 }; await poll(); await wait(50);
+    expect(screen.getByRole('button', { name: NAMES.dismissAlarm })).toBeVisible();
     expect(screen.getByRole('alert')).toHaveTextContent('since 10:00');
     expect(backend.attention).toHaveBeenLastCalledWith(true);
     status = { ...status, device: 'connected', deviceLostAtMs: undefined }; await poll();

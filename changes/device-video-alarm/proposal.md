@@ -14,8 +14,8 @@ was microphone over a black screen. Nothing told the reviewer, who wore the head
 out at the end. The reconnect of `device-capture-reconnect` picks a dropped device up again, but
 on this PC it would not have: it gives `adb get-state` 3 s, a stopped ADB server takes about 5.3 s
 to start here, and a client stopped before that takes the starting server down with it, so every
-retry failed the same way. And a capture that stays up but stops delivering frames (a sleeping
-headset, a stalled stream) records a frozen frame with no signal at all.
+retry failed the same way. And a Quest's capture that stays up but stops delivering frames (a
+sleeping headset, a stalled stream) records a frozen frame with no signal at all.
 
 ## What changes
 
@@ -25,8 +25,10 @@ headset, a stalled stream) records a frozen frame with no signal at all.
   video is lost for longer than a moment.
 - Dismiss on the banner silences the alarm and the flash for this loss; the banner stays until
   the video is back, and a later loss alarms again. Scenario: The reviewer dismisses the alarm.
-- A capture that delivers no new frame for 5 s counts as lost: it is ended and the device
-  recorded again, as after a drop, black in between. Scenario: The device stops sending frames.
+- A Quest's capture that delivers no new frame for 5 s counts as lost: it is ended and the Quest
+  recorded again, as after a drop, black in between, and the alarm starts at once. Scenario: The
+  Quest stops sending frames. A phone is not judged by its frames. Scenario: A phone rests on one
+  screen.
 - Asking ADB whether the device is back waits for a starting ADB server, so a reconnect also
   works after the server stopped. Scenario: The ADB server stopped while the device was away.
 
@@ -48,24 +50,30 @@ headset, a stalled stream) records a frozen frame with no signal at all.
 
 ## Calls for the owner
 
-- The alarm starts 3 s after the loss and repeats every 3 s, so a drop that is back within 3 s
-  plays only the lost and reconnected sounds. It is a hi-lo siren: four 140 ms square-wave tones,
+- The alarm starts 3 s after the last frame and repeats every 3 s, so a drop that is back within
+  3 s plays only the lost and reconnected sounds, and a Quest that stalls, noticed after 5 s,
+  alarms at once. It is a hi-lo siren: four 140 ms square-wave tones,
   B5 and G5 alternating, at about twice the loudness of those sounds, on the PC's default output.
-- "Since" is the last frame the PC received from the device, on the take's timer (to the second on
-  Windows, where scrcpy reports its frames every second; elsewhere, when scrcpy ended). Without a
+- "Since" is the last frame the PC received from a Quest, on the take's timer (to the second on
+  Windows, where scrcpy reports its frames every second; for a phone and elsewhere, when scrcpy
+  ended). Without a
   microphone the banner reads "· waiting for it to come back" instead.
 - The banner lies across the top of the preview, in place of the Live badge, in the record red
   with white text, and pulses until Dismiss (it holds still under reduced motion). In compact mode it sits
   above the dock.
 - The taskbar flash is Windows' attention flash, which also stops once CueReview is in front; on
   macOS the Dock icon bounces.
+- **The frame check judges a Quest only.** It carries out Q2 where it holds: a worn Quest draws
+  every frame anew (in a Quest 3 take of 531 s no two frames were more than 0.05 s apart), while a
+  phone sends none on a still screen, where the check would have cut the take into pieces and
+  sounded the alarm every few seconds. The cost: a phone's stream that stalls without ending goes
+  unnoticed, as before. scrcpy's log names the device.
 - The frame check runs on Windows only. scrcpy is started with `--print-fps`, and its log gains
   one line a second; on macOS and Linux scrcpy buffers that log, so a stall there is noticed only
   when scrcpy ends.
 - A stalled capture is ended and started again rather than left running, so the stretch is black
-  like any gap. scrcpy has the device's encoder repeat the last frame every 100 ms on a still
-  screen, so a still screen is no stall. A device that sends no first frame after the restart
-  (a headset asleep) stays lost, and alarming, until it does.
+  like any gap. A Quest that sends no first frame after the restart (a headset asleep) stays lost,
+  and alarming, until it does.
 - ADB gets 30 s to answer `get-state`, enough for a starting server; Stop cancels the question at
   once.
 

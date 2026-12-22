@@ -4,13 +4,13 @@
 //! running scrcpy and, once it has ended, asks ADB about the device until it
 //! is back, then starts scrcpy again into the next segment
 //! (`native-video.<n>.mkv`, `capture.<n>.log`), until the take stops. A
-//! scrcpy that runs but delivers no frame for [`STALL`] is ended and started
-//! again the same way (on Windows, where scrcpy logs its frame rate every
-//! second). Each segment is anchored on the take's clock by its first
+//! Quest's scrcpy that runs but delivers no frame for [`STALL`] is ended and
+//! started again the same way (on Windows, where scrcpy logs its frame rate
+//! every second). Each segment is anchored on the take's clock by its first
 //! decoded frame, like the first one. [`join`] lays the segments on that
 //! clock, black between them, as one recording that [`crate::capture`] then
 //! finalizes unchanged.
-use crate::{capture, deps};
+use crate::{capture, deps, touch};
 use std::{
     fs,
     io::{Read, Seek, SeekFrom},
@@ -25,8 +25,9 @@ use std::{
 /// ADB whether the device is back.
 const WATCH: Duration = Duration::from_millis(200);
 const RETRY: Duration = Duration::from_secs(1);
-/// How long a running scrcpy may deliver no frame before it counts as lost.
-/// Its device's encoder repeats the last frame every 100 ms on a still screen.
+/// How long a Quest's running scrcpy may deliver no frame before it counts as
+/// lost. A Quest draws every frame anew while it is worn. A phone draws only
+/// what changes, so a still screen sends nothing and is no stall.
 pub(crate) const STALL: Duration = Duration::from_secs(5);
 /// How long ADB may take to say whether the device is back. A stopped ADB
 /// server starts again first and answers after its first USB scan (5.3 s on
@@ -80,12 +81,15 @@ struct Shared {
 }
 
 /// Follows the `INFO: <n> fps` lines scrcpy's `--print-fps` writes to its
-/// log every second, to tell when its last frame came.
+/// log every second, to tell when a Quest's last frame came.
 struct Frames {
     log: Option<PathBuf>,
     /// How much of the log has been read, up to its last whole line.
     read: u64,
-    /// Whether scrcpy reports its frames; until it does, no stall is judged.
+    /// Whether the log names a Quest; no other device's frames are judged.
+    quest: bool,
+    /// Whether scrcpy reports a Quest's frames; until it does, no stall is
+    /// judged.
     reporting: bool,
     last: Instant,
 }
@@ -94,6 +98,7 @@ impl Frames {
         Self {
             log,
             read: 0,
+            quest: false,
             reporting: false,
             last: now,
         }
@@ -115,7 +120,10 @@ impl Frames {
         };
         self.read += end as u64 + 1;
         for line in String::from_utf8_lossy(&text[..end]).lines() {
-            if let Some(frames) = fps_frames(line) {
+            // scrcpy names its device before the first frame.
+            if let Some(device) = line.trim().strip_prefix("[server] INFO: Device: ") {
+                self.quest = touch::is_quest(device);
+            } else if let Some(frames) = fps_frames(line).filter(|_| self.quest) {
                 self.reporting = true;
                 if frames > 0 {
                     self.last = now;
@@ -170,8 +178,8 @@ impl DeviceLink {
     pub fn start(launcher: Box<dyn Launcher>, first: Segment, running: Running) -> Self {
         Self::watching(launcher, first, running, STALL)
     }
-    /// [`DeviceLink::start`], with a scrcpy that delivers no frame for `stall`
-    /// counted as lost.
+    /// [`DeviceLink::start`], with a Quest's scrcpy that delivers no frame for
+    /// `stall` counted as lost.
     fn watching(
         mut launcher: Box<dyn Launcher>,
         first: Segment,
@@ -794,11 +802,19 @@ mod tests {
         assert!(launched.lock().unwrap().is_empty());
     }
 
+    /// What scrcpy logs before a Quest's first frame, and a phone's.
+    const QUEST: &str = "[server] INFO: Device: [Oculus] oculus Quest 3 (Android 14)\n";
+    const PHONE: &str = "[server] INFO: Device: [Google] google Pixel 8 (Android 17)\n";
+
     #[test]
-    fn a_device_without_new_frames_is_recorded_again() {
+    fn a_quest_without_new_frames_is_recorded_again() {
         let folder = tempfile::tempdir().unwrap();
         let log = folder.path().join("capture.log");
-        fs::write(&log, "INFO: Texture: 64x128\nINFO: 30 fps\n").unwrap();
+        fs::write(
+            &log,
+            format!("{QUEST}INFO: Texture: 64x128\nINFO: 30 fps\n"),
+        )
+        .unwrap();
         let device = Device::away(0);
         let (launched, stopped) = (device.launched.clone(), device.stopped.clone());
         let first = Running {
@@ -854,12 +870,40 @@ mod tests {
     }
 
     #[test]
+    fn a_phone_on_a_still_screen_is_not_stalled() {
+        // A phone sends no frames while nothing on its screen changes.
+        let folder = tempfile::tempdir().unwrap();
+        let log = folder.path().join("capture.log");
+        fs::write(
+            &log,
+            format!("{PHONE}INFO: 30 fps\nINFO: 0 fps\nINFO: 0 fps\n"),
+        )
+        .unwrap();
+        let first = Running {
+            log: Some(log.clone()),
+            ..running(true)
+        };
+        let stall = Duration::from_millis(300);
+        let link = DeviceLink::watching(Box::new(Device::away(0)), segment(0, 0.5), first, stall);
+        thread::sleep(Duration::from_millis(1000));
+        assert!(link.connected(), "a still screen counted as stalled");
+        assert_eq!(link.stop().segments.len(), 1);
+        // And when it drops, its video is lost from then, not from the last
+        // change on its screen.
+        let start = Instant::now();
+        let mut frames = Frames::new(Some(log), start);
+        let dropped = start + Duration::from_secs(60);
+        frames.update(dropped);
+        assert_eq!(frames.lost(dropped), dropped);
+    }
+
+    #[test]
     fn a_capture_that_reports_no_frames_is_not_judged() {
         // Without `--print-fps` lines, as outside Windows, only scrcpy's end
         // counts.
         let folder = tempfile::tempdir().unwrap();
         let log = folder.path().join("capture.log");
-        fs::write(&log, "INFO: Texture: 64x128\n").unwrap();
+        fs::write(&log, format!("{QUEST}INFO: Texture: 64x128\n")).unwrap();
         let first = Running {
             log: Some(log),
             ..running(true)
@@ -883,7 +927,7 @@ mod tests {
         // Only whole lines are read; the rest waits for its newline.
         let folder = tempfile::tempdir().unwrap();
         let log = folder.path().join("capture.log");
-        fs::write(&log, "INFO: 0 fps\nINFO: 3").unwrap();
+        fs::write(&log, format!("{QUEST}INFO: 0 fps\nINFO: 3")).unwrap();
         let start = Instant::now();
         let mut frames = Frames::new(Some(log.clone()), start);
         frames.update(start + Duration::from_secs(1));

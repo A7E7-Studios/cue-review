@@ -1,7 +1,7 @@
 import type { DeviceLink } from '../backend';
 import type { ToneContext } from './deviceLinkSounds';
 
-/** The alarm starts this long after a device's video is lost, so a drop that is back at once only plays the lost and reconnected sounds. */
+/** The alarm starts this long after a device's last frame, so a drop that is back at once only plays the lost and reconnected sounds. */
 export const ALARM_AFTER_MS = 3000;
 /** And repeats this often until the video is back or Dismiss. */
 export const ALARM_EVERY_MS = 3000;
@@ -36,8 +36,12 @@ export function playAlarm(context: ToneContext) {
 export interface DeviceVideoAlarmState { alarming: boolean; dismissed: boolean }
 
 export interface DeviceVideoAlarm {
-  /** Takes the status's `device` after each poll: a loss starts the alarm's countdown, the video's return ends the alarm. */
-  update(device: DeviceLink | undefined): void;
+  /**
+   * Takes the status's `device` after each poll: a loss starts the alarm's countdown, the video's return ends the alarm.
+   * `lostForMs` is how long the video has already been lost, which the countdown leaves out; a loss noticed later than
+   * ALARM_AFTER_MS (a stalled stream) alarms at once.
+   */
+  update(device: DeviceLink | undefined, lostForMs?: number): void;
   /** Silences the alarm and the flash until the next loss; the banner stays until the video is back. */
   dismiss(): void;
   /** Ends the alarm and the flash, and closes the audio context. */
@@ -54,8 +58,8 @@ export interface DeviceVideoAlarmOptions {
 }
 
 /**
- * The alarm for a recording whose Android or Quest video is lost: from ALARM_AFTER_MS after the status's `device` turns
- * `reconnecting`, it sounds every ALARM_EVERY_MS and flashes the taskbar button, until `device` is anything else or
+ * The alarm for a recording whose Android or Quest video is lost (the status's `device` is `reconnecting`): from
+ * ALARM_AFTER_MS after the last frame, it sounds every ALARM_EVERY_MS and flashes the taskbar button, until `device` is anything else or
  * Dismiss. The app has had the Record click by then, so the audio context may play.
  */
 export function createDeviceVideoAlarm({ attention, onChange, createContext = () => new AudioContext() }: DeviceVideoAlarmOptions): DeviceVideoAlarm {
@@ -85,12 +89,12 @@ export function createDeviceVideoAlarm({ attention, onChange, createContext = ()
     if (changed) onChange({ alarming, dismissed });
   };
   return {
-    update(device) {
+    update(device, lostForMs = 0) {
       const now = device === 'reconnecting';
       if (now === lost) return;
       lost = now;
       end();
-      if (lost) timer = setTimeout(() => { alarming = true; onChange({ alarming, dismissed }); attention(true); ring(); }, ALARM_AFTER_MS);
+      if (lost) timer = setTimeout(() => { alarming = true; onChange({ alarming, dismissed }); attention(true); ring(); }, Math.max(0, ALARM_AFTER_MS - Math.max(0, lostForMs)));
     },
     dismiss() {
       if (!alarming || dismissed) return;

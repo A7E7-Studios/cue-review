@@ -59,6 +59,29 @@ describe('device video alarm', () => {
     expect(alarms()).toBe(3);
   });
 
+  it('counts from the last frame, not from when the loss was noticed', () => {
+    const { alarm, alarms } = setup();
+    // Noticed 1.2 s after the last frame: 1.8 s to go, whatever later polls say.
+    alarm.update('reconnecting', 1200);
+    alarm.update('reconnecting', 2200);
+    vi.advanceTimersByTime(ALARM_AFTER_MS - 1200 - 1);
+    expect(alarms()).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(alarms()).toBe(1);
+    alarm.update('connected');
+    // A stalled stream is noticed later than that: the alarm sounds at once.
+    alarm.update('reconnecting', 5400);
+    vi.advanceTimersByTime(0);
+    expect(alarms()).toBe(2);
+    alarm.update('connected');
+    // A last frame dated after the poll counts as just lost.
+    alarm.update('reconnecting', -50);
+    vi.advanceTimersByTime(ALARM_AFTER_MS - 1);
+    expect(alarms()).toBe(2);
+    vi.advanceTimersByTime(1);
+    expect(alarms()).toBe(3);
+  });
+
   it('stays silent after Dismiss until the next loss', () => {
     const { alarm, alarms, attention, states } = setup();
     alarm.update('reconnecting');
