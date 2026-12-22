@@ -50,7 +50,6 @@ the sources past the fold are otherwise out of reach.
 - **THEN** the list stays where they scrolled it and the last source can be chosen
 - **AND** resizing the window or scrolling the page re-places the picker without moving its list
 - **PROOF** test: src/workspace/CaptureControls.test.tsx::CaptureControls keeps a scrolled list where it is through a resize and a scroll outside it
-- **PROOF** desk: open
 
 ### Requirement: The dock does not repeat which take is recording
 The app SHALL show no "Take N" label in the dock and no caption under it, because the transcript's
@@ -96,7 +95,6 @@ hides that source's name.
 - **AND** the webcam's row starts below that row, its name readable, and no help is drawn outside
   a row
 - **PROOF** test: src/workspace/CaptureControls.test.tsx::CaptureControls keeps the help of the chosen source in its own row, never between the sources under it
-- **PROOF** desk: open
 
 #### Scenario: Opening the picker on a microphone that is gone
 - **GIVEN** the chosen microphone is no longer connected

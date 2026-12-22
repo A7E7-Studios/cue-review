@@ -2,7 +2,6 @@
 title: State that a long picker list stays where it is scrolled
 capabilities:
   - workspace/recording-dock
-review: unreviewed
 ---
 # State that a long picker list stays where it is scrolled
 
@@ -22,6 +21,11 @@ requirement said that it must and no unit test would notice it breaking again.
 - A unit test guards it: it stands in for the browser, which returns a list to its top when its
   panel is measured without the cap, and fails on the picker as it was before that fix.
 - The app itself does not change: this carries no product code.
+
+## Review
+
+At the desk, with more windows open than the source picker shows at once: scroll its list to the last
+source. It stays there while the window is resized, and that source can be chosen.
 
 ## Settled questions
 
