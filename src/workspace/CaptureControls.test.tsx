@@ -68,6 +68,35 @@ describe('CaptureControls', () => {
       expect(trigger).toHaveFocus();
     }
   });
+  it('keeps a scrolled list where it is through a resize and a scroll outside it', async () => {
+    const user = userEvent.setup();
+    const many = Array.from({ length: 30 }, (_, index): CaptureSource => ({ id: `window${index}`, name: `Window ${index}`, kind: 'window', available: true }));
+    render(<div className="page"><Harness sources={many} initialSource="window0"/></div>);
+    await user.click(screen.getByRole('button', { name: 'Window 0' }));
+    const list = screen.getByRole('group', { name: 'Capture sources' });
+    const panel = list.closest<HTMLElement>('.cr-popover')!;
+    // As a browser does: laid out without its height cap, the panel fits its whole list, which
+    // then has nothing to scroll and returns to its top.
+    const measured = vi.spyOn(panel, 'getBoundingClientRect').mockImplementation(() => {
+      if (!panel.style.maxHeight) list.scrollTop = 0;
+      return DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 400 });
+    });
+    list.scrollTop = 240;
+    list.dispatchEvent(new Event('scroll'));
+    expect(list.scrollTop).toBe(240);
+    // Both of these place the picker again.
+    measured.mockClear();
+    window.dispatchEvent(new Event('resize'));
+    expect(measured).toHaveBeenCalled();
+    expect(list.scrollTop).toBe(240);
+    measured.mockClear();
+    document.querySelector('.page')!.dispatchEvent(new Event('scroll'));
+    expect(measured).toHaveBeenCalled();
+    expect(list.scrollTop).toBe(240);
+    // The picker is still open, and its last source can be chosen.
+    await user.click(within(screen.getByRole('group', { name: 'Capture sources' })).getByRole('button', { name: 'Window 29' }));
+    expect(screen.getByRole('button', { name: 'Window 29' })).toHaveFocus();
+  });
   it('moves through options with arrows, Home, End and typeahead, keeping one tab stop', async () => {
     const user = userEvent.setup();
     render(<Harness initialMenu="source"/>);

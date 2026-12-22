@@ -141,11 +141,11 @@ function brightest(video, seconds) {
     result.sessionId = (await invoke('get_recording_status')).sessionId;
     say(MANUAL ? 'Recording started.' : 'RECORDING. Pull the device\'s USB cable now, and keep it out at least 5 s.');
     // Follows the device until the take stops (manual) or until it has dropped, come back and stayed for AFTER_RETURN_MS.
-    let last = 'connected', shotWhileGone = false, stopAt = null, previewBack = Promise.resolve();
+    let last = 'connected', shotWhileGone = false, stopAt = null, ended = false, previewBack = Promise.resolve();
     const began = Date.now();
     while (true) {
       const status = await invoke('get_recording_status');
-      if (status.state !== 'recording') break;
+      if (status.state !== 'recording') { ended = true; break; }
       if (status.device !== last) {
         result.timeline.push({ device: status.device, elapsedMs: status.elapsedMs });
         say(`device: ${status.device} at ${(status.elapsedMs / 1000).toFixed(1)} s`);
@@ -163,10 +163,10 @@ function brightest(video, seconds) {
         stopAt = null;
         if (last === 'connected') {
           // The preview's stream ended with the device and starts again with it. Not awaited here, so that another drop
-          // meanwhile is seen; one before the preview is back leaves this return unjudged.
+          // meanwhile is seen; one before the preview is back, or the person's Stop, leaves this return unjudged.
           const returned = result.timeline.length;
           previewBack = page.waitForFunction(() => document.querySelector('.preview-image')?.naturalWidth > 100, null, { timeout: AFTER_RETURN_MS - 1000 }).then(() => true, () => false).then(async back => {
-            if (!back && result.timeline.length !== returned) return;
+            if (!back && (ended || result.timeline.length !== returned)) return;
             (result.checks.previewAfterReturn ??= []).push(back);
             say(back ? 'Preview is live again.' : 'Preview did not come back.');
             await page.screenshot({ path: path.join(output, 'reconnected.png') }).catch(() => {});

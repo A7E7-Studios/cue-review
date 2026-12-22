@@ -23,8 +23,8 @@ out at the end. This Quest dropped 35 times that day behind a dock, so drops are
   waited for too. Scenarios: The ADB server restarts in the middle of a take; The device is back
   but cannot be recorded.
 - The time without the device is black, and each stretch of device video and its audio sits at
-  its own time. Scenarios: Watching a take across a gap; A phone whose screen stood still before
-  the drop.
+  its own time. Scenarios: Watching a take across a gap; The device drops before it recorded
+  anything; A phone whose screen stood still before the drop.
 - The PC plays a falling two-tone sound when the device drops and a rising one when it is
   recorded again, and the dock says "Reconnecting to Quest 3…" meanwhile. Scenario: The device
   drops and returns while recording.
