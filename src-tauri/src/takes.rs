@@ -26,7 +26,10 @@
 
 use crate::{
     deps,
-    models::{Segment, Session, Take, TakeMark, TakeStatus, TakeVideo, Transcript, FORMAT_VERSION},
+    models::{
+        DeviceGap, Segment, Session, Take, TakeMark, TakeStatus, TakeVideo, Transcript,
+        FORMAT_VERSION,
+    },
     store::Store,
 };
 use serde_json::Value;
@@ -513,20 +516,24 @@ pub fn mark_finalizing(
 /// the timeline with its probed duration: on a clean stop the take waits to
 /// be transcribed and the session stays processing; after a capture error
 /// the take is `error`, its transcript left to Retry, as for a single
-/// recording. An unusable take video makes the take interrupted.
+/// recording. An unusable take video makes the take interrupted. The take's
+/// `gaps` without device video, on its own clock, go on the timeline with its
+/// video.
 pub fn finish_capture(
     store: &Store,
     id: &str,
     index: u32,
     stopped: Result<(), String>,
+    gaps: &[(u64, u64)],
 ) -> Result<Session, String> {
-    finish_capture_with(store, id, index, stopped, &Ffmpeg)
+    finish_capture_with(store, id, index, stopped, gaps, &Ffmpeg)
 }
 fn finish_capture_with(
     store: &Store,
     id: &str,
     index: u32,
     stopped: Result<(), String>,
+    gaps: &[(u64, u64)],
     tools: &dyn Tools,
 ) -> Result<Session, String> {
     let video = video_file(&store.session_dir(id)?, index);
@@ -536,6 +543,9 @@ fn finish_capture_with(
         take.duration_ms = media.duration_ms;
         let offset_ms = take.offset_ms;
         place_video(session, index, offset_ms, media.duration_ms);
+        session
+            .device_gaps
+            .extend(DeviceGap::on_timeline(gaps, offset_ms));
         Ok::<(), String>(())
     };
     match (stopped, tools.probe(&video)) {
@@ -1352,7 +1362,7 @@ mod tests {
         // Clean stop: the probed take duration wins over the wall clock, and
         // the take's video goes on the timeline after take 1's.
         fs::write(video_file(&dir, 2), "1500 1280x720").unwrap();
-        let stopped = finish_capture_with(&store, id, 2, Ok(()), &Fake).unwrap();
+        let stopped = finish_capture_with(&store, id, 2, Ok(()), &[], &Fake).unwrap();
         assert_eq!(stopped.status, "processing");
         assert_eq!(stopped.takes[1].status, TakeStatus::Transcribing);
         assert_eq!(stopped.takes[1].duration_ms, 1500);
@@ -1368,10 +1378,26 @@ mod tests {
         assert_eq!(retry_plan(&stopped), [2]);
 
         // A capture error with a usable take video leaves only the transcript to Retry.
-        let error =
-            finish_capture_with(&store, id, 2, Err("Source closed".into()), &Fake).unwrap_err();
+        // Where its device was gone goes on the timeline with it.
+        assert!(stopped.device_gaps.is_empty());
+        let error = finish_capture_with(
+            &store,
+            id,
+            2,
+            Err("Source closed".into()),
+            &[(200, 900)],
+            &Fake,
+        )
+        .unwrap_err();
         assert_eq!(error, "Source closed");
         let saved = store.session(id).unwrap();
+        assert_eq!(
+            saved.device_gaps,
+            [DeviceGap {
+                start_ms: 72200,
+                end_ms: 72900
+            }]
+        );
         assert_eq!(saved.status, "error");
         assert_eq!(saved.error.as_deref(), Some("Source closed"));
         assert_eq!(saved.takes[1].status, TakeStatus::Error);
@@ -1385,9 +1411,10 @@ mod tests {
         let dir = store.session_dir(id).unwrap();
         begin(&store, id, 2000, "monitor:2".into(), None, false).unwrap();
         fs::write(take_dir(&dir, 2).join("mic.wav"), b"raw").unwrap();
-        let error = finish_capture_with(&store, id, 2, Ok(()), &Fake).unwrap_err();
+        let error = finish_capture_with(&store, id, 2, Ok(()), &[(200, 900)], &Fake).unwrap_err();
         assert!(error.contains("Take 2 could not be saved"), "{error}");
         let saved = store.session(id).unwrap();
+        assert!(saved.device_gaps.is_empty());
         assert_eq!(saved.status, "ready");
         assert!(saved.error.is_none());
         assert_eq!(saved.takes[0].status, TakeStatus::Ready);
@@ -1500,7 +1527,7 @@ mod tests {
         )
         .unwrap();
         fs::write(video_file(&dir, 4), "1000").unwrap();
-        let upgraded = finish_capture_with(&store, id, 4, Ok(()), &Fake).unwrap();
+        let upgraded = finish_capture_with(&store, id, 4, Ok(()), &[], &Fake).unwrap();
         assert_eq!(upgraded.videos, [video(1, 0, 6000), video(4, 6000, 1000)]);
         assert_eq!(upgraded.takes[3].offset_ms, 6000);
         let raw: Value =

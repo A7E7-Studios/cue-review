@@ -116,7 +116,9 @@ function Workspace({ scenario, compact, focused: initiallyFocused }: Args) {
         onOpenFolder={() => setNotice('Open folder selected.')} copyDisabled={recording || scenario === 'processing'} onCopyForAgent={() => setNotice('Agent instructions copied.')}
         deviceVideoMissingMs={scenario === 'device-gap' ? 12000 : undefined}/>
       <MediaStage mode={recording ? 'recording' : draft ? 'draft' : 'review'} focused={focused} sourceName={sourceName}
-        previewUrl={(recording || scenario === 'draft') ? sample : undefined}
+        previewUrl={((recording && scenario !== 'recording-reconnecting') || scenario === 'draft') ? sample : undefined}
+        previewError={scenario === 'recording-reconnecting' ? 'Preview stream ended. Check that the source is connected and available.' : undefined}
+        onRetryPreview={() => setNotice('Retry selected.')}
         empty={draft ? captureEmptyState({ source }) : reviewEmptyState({ processing: scenario === 'processing' })}
         videoSrc={playable ? sample : undefined} videoProps={{ poster: sample, onClick: () => setPlaying(value => !value) }}>
         {controls}

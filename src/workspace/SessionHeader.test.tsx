@@ -39,7 +39,8 @@ describe('SessionHeader', () => {
     expect(note.closest('header')).toBe(screen.getByRole('banner'));
     expect(screen.getByRole('heading', { level: 1, name: 'Library selection and details' })).toBeVisible();
     expect(screen.getByRole('heading', { level: 1 })).not.toContainElement(note);
-    expect(note.title).toMatch(/black/);
+    // The session may have no microphone track, so the tooltip speaks only of the video.
+    expect(note.title).toBe("The device's video was lost while recording. The video is black there.");
     rerender(<SessionHeader {...props({ deviceVideoMissingMs: 183000 })}/>);
     expect(screen.getByText('3 min 3 s of device video missing')).toBeVisible();
     // No gaps, or a draft: no note.

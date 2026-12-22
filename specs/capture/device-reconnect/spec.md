@@ -6,6 +6,8 @@ code:
   - src-tauri/src/lib.rs
   - src-tauri/src/models.rs
   - src-tauri/src/store.rs
+  - src-tauri/src/takes.rs
+  - src-tauri/src/bin/cue.rs
   - src/backend.ts
   - src/App.tsx
   - src/app/
@@ -37,10 +39,26 @@ review.
 - **PROOF** test: scripts/verify-device-reconnect.cjs
 - **PROOF** headset: open
 
+#### Scenario: The ADB server restarts in the middle of a take
+- **GIVEN** a take records a device on a PC where the ADB server needs several seconds to start
+- **WHEN** another program restarts the ADB server
+- **THEN** the app waits for the server to start and records the device again into the same take
+- **PROOF** test: src-tauri/src/device_link.rs::tests::asks_adb_long_enough_for_its_server_to_start
+- **PROOF** desk: open
+
+#### Scenario: The device is back but cannot be recorded
+- **GIVEN** a take records a device that dropped off USB
+- **WHEN** ADB sees the device again but recording it keeps failing, as with a headset asleep
+- **THEN** the app keeps trying, at most every ten seconds, and stopping the take does not wait for it
+- **PROOF** test: src-tauri/src/device_link.rs::tests::a_scrcpy_that_keeps_failing_is_started_less_and_less
+- **PROOF** test: src-tauri/src/device_link.rs::tests::stop_does_not_wait_for_adb
+
 #### Scenario: The device is not back before Stop
 - **GIVEN** a take records a device that dropped off USB
 - **WHEN** the reviewer stops the take before the device is back
 - **THEN** the take is ready, with device video up to the drop and the microphone to the end
+- **AND** a drop at the moment of Stop does not make the take an error
+- **PROOF** test: src-tauri/src/device_link.rs::tests::a_drop_just_before_stop_fails_no_take
 - **PROOF** test: src-tauri/src/device_link.rs::tests::actual_device_segments_black_out_the_gaps
 
 ### Requirement: The missing seconds are black
@@ -55,6 +73,12 @@ and an agent taking a frame there would treat it as what the device showed.
 - **AND** the device's audio, when the take records it, stays in step with its video on both sides
 - **PROOF** test: src-tauri/src/device_link.rs::tests::actual_device_segments_black_out_the_gaps
 - **PROOF** desk: open
+
+#### Scenario: A phone whose screen stood still before the drop
+- **GIVEN** a take records a phone, which sends no frames while nothing on its screen changes
+- **WHEN** its screen stands still for a while and the phone then drops off USB
+- **THEN** the video shows the still screen until the drop and is black only from there
+- **PROOF** test: src-tauri/src/device_link.rs::tests::actual_device_segments_hold_a_still_screen_and_leave_out_empty_ones
 
 ### Requirement: The reviewer hears the device go and come back
 The app SHALL play a sound when a recording's device drops and another when it is recorded again,
@@ -83,4 +107,11 @@ why part of it is black.
 - **WHEN** the reviewer opens the session
 - **THEN** the session is ready and notes that 12 s of device video are missing
 - **PROOF** test: src/workspace/SessionHeader.test.tsx::SessionHeader notes the device video a take is missing
+- **PROOF** test: src/App.test.tsx::local setup recovery and request races notes the device video an opened session is missing
 - **PROOF** desk: open
+
+#### Scenario: A later take, or one that ends in an error, has a gap
+- **GIVEN** a session's second take lost its device for a while
+- **WHEN** the take ends, even with a capture error that leaves its video usable
+- **THEN** its gap counts in the session, at the take's place on the session timeline
+- **PROOF** test: src-tauri/src/takes.rs::tests::stopping_a_take_keeps_its_own_video_on_the_timeline

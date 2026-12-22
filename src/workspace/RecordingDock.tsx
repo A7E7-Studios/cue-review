@@ -55,6 +55,7 @@ export function RecordingDock({ elapsedMs, take, audioLevel, sourceName, reconne
   const db = Math.round(levelDb(level));
   const device = microphoneName || 'Microphone';
   const sourceLabel = reconnecting ? NAMES.reconnectingTo(sourceName) : sourceName;
+  const reconnectingHelp = `${sourceName} sends no video. ${hasMicrophone ? 'The microphone keeps recording, and ' : ''}${sourceName} is recorded again once its video is back.`;
   return <div className="cr-dock-slot" role="group" aria-label={NAMES.recordingControls} data-compact={compact || undefined}>
     <div className="cr-dock">
       <p className="cr-dock-timer" role="timer" aria-label={NAMES.takeTimer(take)}>
@@ -63,7 +64,7 @@ export function RecordingDock({ elapsedMs, take, audioLevel, sourceName, reconne
       </p>
       <span className="cr-dock-divider" aria-hidden="true"/>
       <button type="button" className="cr-btn cr-dock-source" disabled data-reconnecting={reconnecting || undefined}
-        title={reconnecting ? `${sourceName} dropped off USB. The microphone keeps recording, and ${sourceName} is recorded again once it is back.` : `${sourceName}. The source is locked while recording.`}>
+        title={reconnecting ? reconnectingHelp : `${sourceName}. The source is locked while recording.`}>
         <Icon name={reconnecting ? 'refresh' : 'monitor'} strokeWidth={1.7}/><span className="cr-dock-label">{sourceLabel}</span>
       </button>
       <span className="cr-dock-status" role="status">{reconnecting ? NAMES.reconnectingTo(sourceName) : ''}</span>

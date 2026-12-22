@@ -2066,6 +2066,7 @@ pub fn start_muted(
             let (first, running) = device_link::Launcher::launch(&mut launcher, 0, &never)?;
             Ok(VideoCapture::Device(device_link::DeviceLink::start(
                 Box::new(launcher),
+                capture.epoch,
                 first,
                 running,
             )))
@@ -2256,8 +2257,10 @@ impl ActiveCapture {
         let mut failures = Vec::new();
         let mut delay = 0.0;
         let mut device_capture = false;
-        // The segments a joined device recording was made of.
+        // The segments a joined device recording was made of, and those left
+        // out of it because they hold no video.
         let mut device_segments: Vec<device_link::Segment> = Vec::new();
+        let mut left_out: Vec<PathBuf> = Vec::new();
         if let Some(mut audio) = self.audio.take() {
             if let Err(e) = audio.stop(duration) {
                 failures.push(e);
@@ -2316,8 +2319,17 @@ impl ActiveCapture {
                                 .iter()
                                 .map(|gap| ((gap.start * 1000.0) as u64, (gap.end * 1000.0) as u64))
                                 .collect();
-                            device_segments = recorded.segments.clone();
-                            (joined.input, canvas)
+                            device_segments = joined.segments;
+                            left_out = recorded
+                                .segments
+                                .into_iter()
+                                .map(|segment| segment.input)
+                                .filter(|input| {
+                                    device_segments.iter().all(|used| used.input != *input)
+                                })
+                                .collect();
+                            delay = device_segments[0].delay;
+                            (joined.input, device_segments[0].canvas)
                         }
                         Err(e) => {
                             failures
@@ -2373,7 +2385,17 @@ impl ActiveCapture {
             let segments = device_segments
                 .iter()
                 .map(|segment| segment.input.as_path());
-            for native in std::iter::once(input.as_path()).chain(segments) {
+            // A left-out segment is a stub; a larger file that could not be
+            // read as video is kept.
+            let stubs = left_out.iter().map(PathBuf::as_path).filter(|input| {
+                input
+                    .metadata()
+                    .is_ok_and(|file| file.len() <= device_link::STUB_BYTES)
+            });
+            for native in std::iter::once(input.as_path())
+                .chain(segments)
+                .chain(stubs)
+            {
                 if let Err(error) = remove_native_intermediate(&self.folder, native) {
                     let _ = fs::write(self.folder.join("cleanup.log"), error);
                 }
@@ -2615,6 +2637,32 @@ pub(crate) fn stop_process(
         Err(failures.join("; "))
     }
 }
+/// Ends a capture that did not start. scrcpy is asked to close first: killed
+/// at once, it leaves the `adb` it started and its server on the device
+/// running.
+fn abandon(mut child: Child, window_title: Option<String>) {
+    if window_title.is_some() {
+        #[cfg(windows)]
+        let reachable = window_title
+            .as_deref()
+            .is_some_and(|title| Window::from_name(title).is_ok());
+        #[cfg(not(windows))]
+        let reachable = true;
+        if reachable {
+            let _ = stop_process(child, window_title, true);
+            return;
+        }
+        // Without its window yet it cannot be asked, so what it started is
+        // ended with it.
+        #[cfg(windows)]
+        if let Ok(mut taskkill) = deps::command("taskkill") {
+            taskkill.args(["/T", "/F", "/PID", &child.id().to_string()]);
+            let _ = output_with_timeout(taskkill, Duration::from_secs(5));
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
 fn ready_process(
     mut child: Child,
     input: PathBuf,
@@ -2627,8 +2675,7 @@ fn ready_process(
     let mut decoded = None;
     loop {
         if cancel.is_some_and(|cancel| cancel.load(Ordering::SeqCst)) {
-            let _ = child.kill();
-            let _ = child.wait();
+            abandon(child, window_title);
             return Err("Capture start was cancelled".into());
         }
         match child.try_wait() {
@@ -2673,8 +2720,7 @@ fn ready_process(
                         thread::sleep(Duration::from_millis(30));
                         continue;
                     }
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    abandon(child, window_title.clone());
                     return Err(
                         "The device capture window did not initialize; see capture.log".into(),
                     );
@@ -2689,8 +2735,7 @@ fn ready_process(
             });
         }
         if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
+            abandon(child, window_title);
             return Err("Capture produced no frames; see capture.log".into());
         }
         thread::sleep(Duration::from_millis(30));
@@ -2771,17 +2816,29 @@ fn mapped_device_end(
     let video_index = video["index"]
         .as_u64()
         .ok_or("Device video has no stream index")?;
-    let video_start = video["start_time"]
-        .as_str()
-        .and_then(|value| value.parse::<f64>().ok())
-        .filter(|value| value.is_finite())
+    let packets = info["packets"]
+        .as_array()
+        .ok_or("Device recording has no packet timestamps")?;
+    let seconds = |value: &serde_json::Value| {
+        value
+            .as_str()
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|value| value.is_finite())
+    };
+    // FFprobe gives a recording of a few frames no start time; its packets
+    // have theirs.
+    let video_start = seconds(&video["start_time"])
+        .or_else(|| {
+            packets
+                .iter()
+                .filter(|packet| packet["stream_index"].as_u64() == Some(video_index))
+                .filter_map(|packet| seconds(&packet["pts_time"]))
+                .min_by(f64::total_cmp)
+        })
         .ok_or("Device video has no valid first timestamp")?;
     let mut end = video_host_start;
     let mut video_packet = false;
-    for packet in info["packets"]
-        .as_array()
-        .ok_or("Device recording has no packet timestamps")?
-    {
+    for packet in packets {
         let Some(index) = packet["stream_index"].as_u64() else {
             continue;
         };
@@ -2972,10 +3029,56 @@ fn device_probe(
     let end = mapped_device_end(&info, delay, fps)?;
     Ok((end, "packetTimestamps", info))
 }
-/// Where a device recording whose first frame came at `delay` ends on the
-/// take's clock.
-pub(crate) fn device_end(input: &Path, delay: f64, fps: u32) -> Result<f64, String> {
-    device_probe(input, delay, fps).map(|(end, _, _)| end)
+/// Where the video of a device recording whose first frame came at `delay`
+/// ends on the take's clock, whatever its audio does; `None` when it holds no
+/// video. An error means that it could not be looked at.
+pub(crate) fn device_video_end(input: &Path, delay: f64, fps: u32) -> Result<Option<f64>, String> {
+    let probe = |args: &[&str], timeout: u64| {
+        let mut probe = deps::command("ffprobe")?;
+        probe
+            .args(["-v", "error", "-of", "json"])
+            .args(args)
+            .arg(input);
+        let output = output_with_timeout(probe, Duration::from_secs(timeout))?;
+        Ok::<_, String>(
+            output
+                .status
+                .success()
+                .then(|| serde_json::from_slice::<serde_json::Value>(&output.stdout).ok())
+                .flatten(),
+        )
+    };
+    let Some(info) = probe(
+        &[
+            "-show_entries",
+            "stream=index,codec_type,start_time:format=start_time,duration",
+        ],
+        10,
+    )?
+    else {
+        return Ok(None);
+    };
+    // The container's end is its longest stream's, so it is the video's only
+    // without audio, which can run on after the last frame.
+    let audio = info["streams"]
+        .as_array()
+        .is_some_and(|streams| streams.iter().any(|stream| stream["codec_type"] == "audio"));
+    if !audio {
+        if let Some(end) = metadata_device_end(&info, delay, fps) {
+            return Ok(Some(end));
+        }
+    }
+    let packets = probe(
+        &[
+            "-select_streams",
+            "v:0",
+            "-show_packets",
+            "-show_entries",
+            "stream=index,codec_type,start_time:packet=stream_index,pts_time,duration_time",
+        ],
+        120,
+    )?;
+    Ok(packets.and_then(|info| mapped_device_end(&info, delay, fps).ok()))
 }
 /// A device recording's first video and audio timestamps.
 pub(crate) fn device_stream_starts(input: &Path) -> Result<(f64, f64), String> {
@@ -3096,10 +3199,12 @@ pub(crate) fn start_scrcpy(
                 input,
                 delay,
                 canvas,
+                lost: None,
             },
             device_link::Running {
                 child: child.into_inner().unwrap_or_else(|e| e.into_inner()),
                 window_title,
+                log: Some(log.to_owned()),
             },
         )),
         _ => Err("Device capture did not start".into()),
@@ -4565,6 +4670,10 @@ mod tests {
         assert!(
             mapped_device_end(&serde_json::json!({"streams":[],"packets":[]}), 0.6, 30).is_err()
         );
+        // A recording of a few frames has no start time; its packets have theirs.
+        let short = serde_json::json!({"streams":[{"index":0,"codec_type":"video","start_time":"N/A"}],"packets":[{"stream_index":0,"pts_time":"0.133"},{"stream_index":0,"pts_time":"0.100"}]});
+        let end = mapped_device_end(&short, 2.0, 30).unwrap();
+        assert!((end - (2.0 + 0.033 + 1.0 / 30.0)).abs() < 1e-9, "{end}");
     }
     #[test]
     fn device_metadata_extent_requires_valid_trailer_times() {
