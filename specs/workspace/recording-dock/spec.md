@@ -49,7 +49,7 @@ the sources past the fold are otherwise out of reach.
 - **WHEN** the reviewer scrolls the list down
 - **THEN** the list stays where they scrolled it and the last source can be chosen
 - **AND** resizing the window or scrolling the page re-places the picker without moving its list
-- **PROOF** test: src/workspace/CaptureControls.test.tsx::CaptureControls keeps a scrolled list where it is, and re-places the picker for a scroll outside it
+- **PROOF** test: src/workspace/CaptureControls.test.tsx::CaptureControls keeps a scrolled list where it is through a resize and a scroll outside it
 - **PROOF** desk: open
 
 ### Requirement: The dock does not repeat which take is recording
