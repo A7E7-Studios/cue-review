@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import App from './App';
 import type { AppProps } from './App';
 import type { CaptureSource, LanguageModel, Microphone, Project, RecordingStatus, Session, SetupStatus, SpeechDevice, Transcript } from './backend';
+import { DEVICE_LINK_TONES } from './app/deviceLinkSounds';
 import { WINDOW_CLOSED } from './stories/fixtures';
 import { NAMES, RETIRED_NAMES } from './workspace/types';
 
@@ -2082,10 +2083,20 @@ describe('local setup recovery and request races', () => {
     expect(backend.preview).toHaveBeenCalledTimes(2);
   });
   it('starts the preview again once a dropped device is recorded again', async () => {
+    // The tones the PC plays, by frequency.
+    const tones: number[] = [];
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    vi.stubGlobal('AudioContext', class {
+      currentTime = 0; state = 'running'; destination = {};
+      async close() {}
+      createOscillator() { return { type: 'sine', frequency: { setValueAtTime: (frequency: number) => { tones.push(frequency); } }, connect() {}, start() {}, stop() {} }; }
+      createGain() { return { gain: { setValueAtTime() {}, linearRampToValueAtTime() {} }, connect() {} }; }
+    });
     const user = await ready(); await user.click(screen.getByRole('button', { name: 'Display 1' })); await chooseSource(user, 'Quest USB');
     await screen.findByRole('img', { name: 'Live preview of Quest USB' });
     await user.click(screen.getByRole('button', { name: NAMES.record })); await screen.findByRole('button', { name: NAMES.stop });
     status = { ...status, device: 'connected' }; await poll();
+    expect(tones).toEqual([]);
     const started = backend.preview.mock.calls.length;
     // The device drops: its preview stream ends with it.
     status = { ...status, device: 'reconnecting' };
@@ -2095,7 +2106,9 @@ describe('local setup recovery and request races', () => {
     expect(backend.preview).toHaveBeenCalledTimes(started);
     const dock = within(screen.getByRole('group', { name: NAMES.recordingControls }));
     expect(dock.getByRole('button', { name: 'Reconnecting to Quest USB…' })).toBeDisabled();
+    expect(tones).toEqual(DEVICE_LINK_TONES.lost);
     status = { ...status, device: 'connected' }; await poll();
+    expect(tones).toEqual([...DEVICE_LINK_TONES.lost, ...DEVICE_LINK_TONES.reconnected]);
     expect(dock.getByRole('button', { name: 'Quest USB' })).toBeDisabled();
     expect(dock.queryByText(/Reconnecting to/)).not.toBeInTheDocument();
     expect(await screen.findByRole('img', { name: 'Live preview of Quest USB' })).toBeVisible();

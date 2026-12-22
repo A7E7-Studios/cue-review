@@ -33,17 +33,17 @@ const say = text => console.log(`[${new Date().toLocaleTimeString()}] ${text}`);
 /** A mono WAV's samples as floats, from 16-bit PCM or 32-bit float. */
 function readWav(file) {
   const bytes = fs.readFileSync(file);
-  let at = 12, format, channels, rate, bits, data;
+  let at = 12, channels, rate, bits, data;
   while (at < bytes.length - 8) {
     const id = bytes.toString('ascii', at, at + 4), size = bytes.readUInt32LE(at + 4);
-    if (id === 'fmt ') { format = bytes.readUInt16LE(at + 8); channels = bytes.readUInt16LE(at + 10); rate = bytes.readUInt32LE(at + 12); bits = bytes.readUInt16LE(at + 22); }
+    if (id === 'fmt ') { channels = bytes.readUInt16LE(at + 10); rate = bytes.readUInt32LE(at + 12); bits = bytes.readUInt16LE(at + 22); }
     if (id === 'data') { data = bytes.subarray(at + 8, at + 8 + Math.min(size, bytes.length - at - 8)); break; }
     at += 8 + size + (size % 2);
   }
   const width = bits / 8, frames = Math.floor(data.length / width / channels), samples = new Float32Array(frames);
   for (let i = 0; i < frames; i++) {
     const offset = i * width * channels;
-    samples[i] = format === 3 ? data.readFloatLE(offset) : data.readInt16LE(offset) / 32768;
+    samples[i] = bits === 32 ? data.readFloatLE(offset) : data.readInt16LE(offset) / 32768;
   }
   return { samples, rate };
 }
@@ -70,6 +70,20 @@ function toneScore(track, ms, tones) {
     }
     return Math.round(best * 10) / 10;
   });
+}
+/**
+ * What `toneScore` finds where no sound played: the highest score of each tone over 2 s stretches of the track that lie
+ * at least 3 s from every change. The best of many windows is well above 1 on noise alone, so only a score clearly above
+ * this one shows that the sound was heard.
+ */
+function controlScore(track, changes, tones) {
+  const end = track.samples.length / track.rate * 1000;
+  const best = tones.map(() => null);
+  for (let ms = 500; ms + 2000 < end; ms += 1000) {
+    if (changes.some(change => ms + 2000 > change - 3000 && ms < change + 3000)) continue;
+    toneScore(track, ms, tones).forEach((score, index) => { best[index] = Math.max(best[index] ?? 0, score); });
+  }
+  return best;
 }
 /** The brightest of 32×32 averaged pixels of `video` at `seconds`, 0 to 255. */
 function brightest(video, seconds) {
@@ -123,7 +137,7 @@ function brightest(video, seconds) {
     result.sessionId = (await invoke('get_recording_status')).sessionId;
     say(MANUAL ? 'Recording started.' : 'RECORDING. Pull the device\'s USB cable now.');
     // Follows the device until the take stops (manual) or until it has dropped, come back and stayed for AFTER_RETURN_MS.
-    let last = 'connected', shotWhileGone = false, stopAt = null;
+    let last = 'connected', shotWhileGone = false, stopAt = null, previewBack = Promise.resolve();
     const began = Date.now();
     while (true) {
       const status = await invoke('get_recording_status');
@@ -144,11 +158,15 @@ function brightest(video, seconds) {
         }
         stopAt = null;
         if (last === 'connected') {
-          // The preview's stream ended with the device and starts again with it.
-          const back = await page.waitForFunction(() => document.querySelector('.preview-image')?.naturalWidth > 100, null, { timeout: 20000 }).then(() => true, () => false);
-          (result.checks.previewAfterReturn ??= []).push(back);
-          say(back ? 'Preview is live again.' : 'Preview did not come back within 20 s.');
-          await page.screenshot({ path: path.join(output, 'reconnected.png') });
+          // The preview's stream ended with the device and starts again with it. Not awaited here, so that another drop
+          // meanwhile is seen; one before the preview is back leaves this return unjudged.
+          const returned = result.timeline.length;
+          previewBack = page.waitForFunction(() => document.querySelector('.preview-image')?.naturalWidth > 100, null, { timeout: AFTER_RETURN_MS - 1000 }).then(() => true, () => false).then(async back => {
+            if (!back && result.timeline.length !== returned) return;
+            (result.checks.previewAfterReturn ??= []).push(back);
+            say(back ? 'Preview is live again.' : 'Preview did not come back.');
+            await page.screenshot({ path: path.join(output, 'reconnected.png') }).catch(() => {});
+          });
           stopAt = Date.now() + AFTER_RETURN_MS;
           if (!MANUAL) say(`Device recorded again. Recording ${AFTER_RETURN_MS / 1000} s more, then Stop.`);
         }
@@ -161,6 +179,7 @@ function brightest(video, seconds) {
       assert(Date.now() - began < (MANUAL ? MANUAL_MS : WAIT_MS * 2), 'The take ran out of time.');
       await delay(100);
     }
+    await previewBack;
     say('Stopped. Finishing the recording.');
     const stopped = Date.now();
     let session;
@@ -176,7 +195,9 @@ function brightest(video, seconds) {
     say(`Session ${session.status} after ${result.checks.stopSeconds.toFixed(1)} s; gaps ${JSON.stringify(session.deviceGaps ?? [])}`);
     assert(session.status === 'ready', `The session is not ready: ${session.status} ${session.error ?? ''}`);
     const drops = result.timeline.filter(item => item.device === 'reconnecting').length;
-    assert((session.deviceGaps?.length ?? 0) === drops, `Expected ${drops} gap(s): ${JSON.stringify(session.deviceGaps)}`);
+    // A return too short to record a frame leaves one gap for two drops.
+    const gaps = session.deviceGaps?.length ?? 0;
+    assert(drops ? gaps >= 1 && gaps <= drops : !gaps, `Expected a gap for each of ${drops} drop(s): ${JSON.stringify(session.deviceGaps)}`);
     const timing = JSON.parse(fs.readFileSync(path.join(session.folderPath, 'capture-timing.json'), 'utf8'));
     result.checks.timing = timing;
     const video = session.videoPath;
@@ -195,14 +216,13 @@ function brightest(video, seconds) {
       const track = readWav(mic);
       result.checks.micMs = track.samples.length / track.rate * 1000;
       assert(Math.abs(result.checks.micMs - timing.recordingStopMs) <= MIC_TOLERANCE_MS, `The microphone track lasts ${result.checks.micMs} ms, the take ${timing.recordingStopMs} ms.`);
-      // A score well above 1 means the tone stands out of its neighbours in the microphone.
+      const changes = result.timeline.filter(item => item.device);
       result.checks.sounds = {
-        changes: result.timeline.filter(item => item.device).map(item => ({
-          device: item.device,
-          elapsedMs: item.elapsedMs,
-          score: toneScore(track, item.elapsedMs - 500, item.device === 'reconnecting' ? [659.25, 440] : [523.25, 783.99]),
-        })),
-        note: 'Heard only through speakers the microphone picks up; scores near 1 are inconclusive, not a failure.',
+        changes: changes.map(item => {
+          const tones = item.device === 'reconnecting' ? [659.25, 440] : [523.25, 783.99];
+          return { device: item.device, elapsedMs: item.elapsedMs, score: toneScore(track, item.elapsedMs - 500, tones), control: controlScore(track, changes.map(change => change.elapsedMs), tones) };
+        }),
+        note: 'Heard only through speakers the microphone picks up; a score that is not clearly above its control is inconclusive, not a failure.',
       };
     }
     // In review; with --manual the person may already be playing it, or in another menu.

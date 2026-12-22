@@ -87,16 +87,14 @@ pub fn sources() -> Result<Vec<CaptureSource>, String> {
     }
     #[cfg(not(windows))]
     result.extend(platform_sources());
-    let mut devices = None;
-    if let Ok(mut cmd) = deps::command("adb") {
-        cmd.args(["devices", "-l"]);
-        if let Ok(out) = output_with_timeout(cmd, Duration::from_secs(5)) {
-            if out.status.success() {
-                devices = Some(adb_sources(&String::from_utf8_lossy(&out.stdout)));
-            }
-        }
-    }
-    result.extend(devices.unwrap_or_else(|| adb_sources("")));
+    result.extend(device_sources(|args, timeout| {
+        let mut cmd = deps::command("adb").ok()?;
+        cmd.args(args);
+        output_with_timeout(cmd, timeout)
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+    }));
     #[cfg(windows)]
     if let Ok(mut cmd) = deps::command("ffmpeg") {
         cmd.args([
@@ -328,6 +326,21 @@ fn platform_sources() -> Vec<CaptureSource> {
     vec![unavailable_display(
         "Desktop capture is not supported on this operating system.",
     )]
+}
+
+/// How long an adb command that may have to start the ADB server, such as
+/// `devices -l` or `get-state`, may take. With no ADB server running it starts
+/// one first and waits for the server's first USB scan, which took 5.3–5.5 s
+/// on a Windows PC with a Quest 3. A client killed before the server answers
+/// ends that server too, so a shorter limit kills every start and no device
+/// is ever found.
+pub(crate) const ADB_START: Duration = Duration::from_secs(30);
+
+/// The Android and Quest devices `adb devices -l` lists. `adb` runs adb with
+/// the arguments, killed after the time given, and returns its standard
+/// output when it succeeds.
+fn device_sources(adb: impl FnOnce(&[&str], Duration) -> Option<String>) -> Vec<CaptureSource> {
+    adb_sources(&adb(&["devices", "-l"], ADB_START).unwrap_or_default())
 }
 
 fn adb_sources(text: &str) -> Vec<CaptureSource> {
@@ -2328,7 +2341,7 @@ impl ActiveCapture {
                                     device_segments.iter().all(|used| used.input != *input)
                                 })
                                 .collect();
-                            delay = device_segments[0].delay;
+                            delay = joined.delay;
                             (joined.input, device_segments[0].canvas)
                         }
                         Err(e) => {
@@ -3080,8 +3093,9 @@ pub(crate) fn device_video_end(input: &Path, delay: f64, fps: u32) -> Result<Opt
     )?;
     Ok(packets.and_then(|info| mapped_device_end(&info, delay, fps).ok()))
 }
-/// A device recording's first video and audio timestamps.
-pub(crate) fn device_stream_starts(input: &Path) -> Result<(f64, f64), String> {
+/// A device recording's first video and audio timestamps; `None` when it is
+/// too short to have both. An error means that it could not be looked at.
+pub(crate) fn device_stream_starts(input: &Path) -> Result<Option<(f64, f64)>, String> {
     let mut probe = deps::command("ffprobe")?;
     probe
         .args([
@@ -3099,7 +3113,7 @@ pub(crate) fn device_stream_starts(input: &Path) -> Result<(f64, f64), String> {
     }
     let info: serde_json::Value =
         serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
-    stream_starts(&info)
+    Ok(stream_starts(&info).ok())
 }
 /// Puts every frame of a device recording onto `canvas` (even sizes) with
 /// stateless filters, timestamps passed through, video only.
@@ -4653,6 +4667,40 @@ mod tests {
         assert!(stream_starts(&serde_json::json!({"streams":[{"codec_type":"video","start_time":"NaN"},{"codec_type":"audio","start_time":"0"}]})).is_err());
     }
     #[test]
+    fn a_cancelled_start_is_given_up_at_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut command = if cfg!(windows) {
+            let mut command = std::process::Command::new("ping");
+            command.args(["-n", "60", "127.0.0.1"]);
+            command
+        } else {
+            let mut command = std::process::Command::new("sleep");
+            command.arg("60");
+            command
+        };
+        let child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let cancel = AtomicBool::new(true);
+        let began = Instant::now();
+        let started = ready_process(
+            child,
+            folder.path().join("native-video.1.mkv"),
+            None,
+            began,
+            &folder.path().join("capture.1.log"),
+            Some(&cancel),
+        );
+        assert_eq!(
+            started.err().as_deref(),
+            Some("Capture start was cancelled")
+        );
+        assert!(began.elapsed() < Duration::from_secs(2));
+    }
+    #[test]
     fn device_tail_uses_packet_extent_without_changing_start_anchor() {
         let info = serde_json::json!({"streams":[{"index":0,"codec_type":"video","start_time":"0.000"}],"packets":[{"stream_index":0,"pts_time":"0.000","duration_time":"0.001"},{"stream_index":0,"pts_time":"4.098","duration_time":"0.001"}]});
         let end = mapped_device_end(&info, 0.645, 30).unwrap();
@@ -4754,6 +4802,72 @@ mod tests {
         assert_eq!(devices[0].id, "android:waiting");
         assert!(!devices[0].available);
         assert!(devices[0].name.contains("waiting for device"));
+    }
+    #[test]
+    fn lists_a_device_while_adb_starts_its_server() {
+        // `adb devices -l` with no server running answers only once the
+        // server it starts has scanned USB: 5.3–5.5 s on the owner's PC. A
+        // client killed sooner ends that server, so the limit must allow a
+        // slower PC several times as long.
+        let server_start = Duration::from_millis(5_500);
+        let devices = device_sources(|args, timeout| {
+            assert_eq!(args, ["devices", "-l"]);
+            (timeout >= server_start * 4).then(|| {
+                "List of devices attached\n2G0YC1ZF8G0F0X device product:eureka model:Quest_3 device:eureka transport_id:1\n".into()
+            })
+        });
+        assert_eq!(devices.len(), 1, "{devices:?}");
+        assert_eq!(devices[0].id, "android:2G0YC1ZF8G0F0X");
+        assert_eq!(devices[0].kind, "quest");
+        assert!(devices[0].available);
+    }
+    #[test]
+    fn waits_for_a_device_when_adb_fails() {
+        let devices = device_sources(|_, _| None);
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].id, "android:waiting");
+        assert!(!devices[0].available);
+    }
+    #[test]
+    #[ignore = "Requires adb and the authorized device CUEREVIEW_TEST_DEVICE names; stops the ADB server first"]
+    fn actual_device_is_listed_while_adb_starts_its_server() {
+        let serial = std::env::var("CUEREVIEW_TEST_DEVICE")
+            .expect("CUEREVIEW_TEST_DEVICE names an authorized device's serial");
+        let stopped = deps::command("adb")
+            .expect("adb is installed")
+            .arg("kill-server")
+            .output()
+            .expect("adb kill-server runs");
+        assert!(stopped.status.success(), "adb kill-server: {stopped:?}");
+        // The stopped server holds its port for about 2 s more; a client
+        // that reaches it meanwhile fails with "connection reset".
+        let stopping = Instant::now();
+        while std::net::TcpStream::connect(("127.0.0.1", 5037)).is_ok() {
+            assert!(
+                stopping.elapsed() < Duration::from_secs(15),
+                "the ADB server did not stop"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+        let started = Instant::now();
+        let listed = sources().expect("sources");
+        let took = started.elapsed();
+        let device = listed.iter().find(|s| s.id == format!("android:{serial}"));
+        assert!(
+            device.is_some_and(|d| d.available),
+            "{serial} not available after {took:?}: {listed:?}"
+        );
+        let again = deps::command("adb")
+            .expect("adb is installed")
+            .args(["devices", "-l"])
+            .output()
+            .expect("adb devices runs");
+        let stderr = String::from_utf8_lossy(&again.stderr);
+        assert!(
+            !stderr.contains("daemon not running"),
+            "the listing left no ADB server running: {stderr}"
+        );
+        eprintln!("listed {serial} {took:?} after stopping the ADB server");
     }
     /// A synthetic audio device for `AudioWriter`: 10 ms packets from `start` to `until` take
     /// seconds, its clock running `speed` times the wall clock, its timestamps jittering by up to
