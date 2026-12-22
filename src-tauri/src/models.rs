@@ -64,6 +64,18 @@ pub struct DeviceGap {
     pub start_ms: u64,
     pub end_ms: u64,
 }
+impl DeviceGap {
+    /// A recording's `gaps`, (start, end) in milliseconds on its own clock,
+    /// on the timeline of a session it starts in at `offset_ms`.
+    pub fn on_timeline(gaps: &[(u64, u64)], offset_ms: u64) -> Vec<Self> {
+        gaps.iter()
+            .map(|&(start, end)| Self {
+                start_ms: offset_ms + start,
+                end_ms: offset_ms + end,
+            })
+            .collect()
+    }
+}
 
 /// The newest `session.json` format this build reads and writes.
 pub const FORMAT_VERSION: u32 = 2;

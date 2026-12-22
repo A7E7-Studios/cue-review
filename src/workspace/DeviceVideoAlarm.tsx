@@ -9,11 +9,12 @@ import './workspace.css';
  * take's timer, and what still records. The PC sounds an alarm and the taskbar button flashes meanwhile; Dismiss
  * silences both for this loss, and the banner stays, still, until the video is back. An alert, so it is announced.
  */
-export function DeviceVideoAlarm({ sourceName, lostAtMs, hasMicrophone, dismissed = false, onDismiss }: DeviceVideoAlarmProps) {
+export function DeviceVideoAlarm({ sourceName, lostAtMs, hasMicrophone, muted = false, dismissed = false, onDismiss }: DeviceVideoAlarmProps) {
   const since = lostAtMs === undefined ? undefined : formatTimer(lostAtMs);
+  const meanwhile = !hasMicrophone ? 'waiting for it to come back' : muted ? 'microphone muted' : 'recording microphone only';
   return <div className="cr-video-alarm" role="alert" data-dismissed={dismissed || undefined}>
     <Icon name="warning" strokeWidth={2}/>
-    <p><strong>{NAMES.deviceVideoLost(sourceName, since)}</strong> · {hasMicrophone ? 'recording microphone only' : 'waiting for it to come back'}</p>
+    <p><strong>{NAMES.deviceVideoLost(sourceName, since)}</strong> · {meanwhile}</p>
     {!dismissed && <button type="button" className="cr-btn" aria-label={NAMES.dismissAlarm} onClick={onDismiss}>Dismiss</button>}
   </div>;
 }

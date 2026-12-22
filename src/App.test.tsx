@@ -2093,7 +2093,11 @@ describe('local setup recovery and request races', () => {
     await poll();
     await screen.findByText(/Preview stream ended/);
     expect(backend.preview).toHaveBeenCalledTimes(started);
+    const dock = within(screen.getByRole('group', { name: NAMES.recordingControls }));
+    expect(dock.getByRole('button', { name: 'Reconnecting to Quest USB…' })).toBeDisabled();
     status = { ...status, device: 'connected' }; await poll();
+    expect(dock.getByRole('button', { name: 'Quest USB' })).toBeDisabled();
+    expect(dock.queryByText(/Reconnecting to/)).not.toBeInTheDocument();
     expect(await screen.findByRole('img', { name: 'Live preview of Quest USB' })).toBeVisible();
     expect(backend.preview).toHaveBeenCalledTimes(started + 1);
     expect(screen.queryByText(/Preview stream ended/)).not.toBeInTheDocument();
@@ -2131,6 +2135,8 @@ describe('local setup recovery and request races', () => {
     expect(tones).toBe(6);
     expect(screen.getByRole('alert')).toHaveTextContent('Quest USB video lost since 08:52');
     expect(screen.queryByRole('button', { name: NAMES.dismissAlarm })).not.toBeInTheDocument();
+    // Focus does not land on Stop, which a second Enter would press.
+    expect(document.activeElement).toBe(document.querySelector('main'));
     // The video is back: the banner goes and the Live badge returns.
     status = { ...status, device: 'connected', deviceLostAtMs: undefined }; await poll();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -2146,6 +2152,11 @@ describe('local setup recovery and request races', () => {
     expect(backend.attention).toHaveBeenCalledTimes(4);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   }, 20_000);
+  it('notes the device video an opened session is missing', async () => {
+    sessions = [{ ...newSession(), durationMs: 60000, deviceGaps: [{ startMs: 5000, endMs: 14000 }, { startMs: 30000, endMs: 33000 }] }];
+    await review();
+    expect(screen.getByText('12 s of device video missing')).toBeVisible();
+  });
   it('does not let an old session response replace a newly prepared recording', async () => {
     let resolveOld!: (value: Session) => void; backend.session.mockImplementationOnce(() => new Promise<Session>(resolve => { resolveOld = resolve; }));
     const user = await ready(); await open(user);

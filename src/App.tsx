@@ -316,7 +316,7 @@ export default function App({ platform: requested, toneContext }: AppProps = {})
     return () => { alive = false; clearTimeout(timer); };
   }, [session?.id, session?.status, refreshProjects, report]);
 
-  // The device of an Android or Quest recording: the PC sounds when it drops off USB and when it is recorded again,
+  // The device of an Android or Quest recording: the PC sounds when it is lost and when it is recorded again,
   // for a reviewer in a headset who does not see the dock. The status carries it only while such a source records.
   const deviceLinkSounds = useRef<DeviceLinkSounds | null>(null);
   useEffect(() => { (deviceLinkSounds.current ??= createDeviceLinkSounds(toneContext)).update(status.device); }, [status.device, toneContext]);
@@ -783,7 +783,7 @@ export default function App({ platform: requested, toneContext }: AppProps = {})
   };
 
   const alarmBanner = recording && videoAlarm.alarming && status.device === 'reconnecting' && <DeviceVideoAlarm sourceName={source?.name || 'Capture source'}
-    lostAtMs={status.deviceLostAtMs} hasMicrophone={!!microphoneId && !microphoneUnavailable} dismissed={videoAlarm.dismissed}
+    lostAtMs={status.deviceLostAtMs} hasMicrophone={!!microphoneId && !microphoneUnavailable} muted={muted} dismissed={videoAlarm.dismissed}
     onDismiss={() => deviceVideoAlarm.current?.dismiss()}/>;
   const dock = <RecordingDock platform={os} elapsedMs={status.elapsedMs || 0} take={status.takeIndex ?? 1} audioLevel={status.audioLevel}
     sourceName={source?.name || 'Capture source'} reconnecting={status.device === 'reconnecting'} hasMicrophone={!!microphoneId && !microphoneUnavailable}
@@ -827,6 +827,8 @@ export default function App({ platform: requested, toneContext }: AppProps = {})
       const other = find(`.cr-dock-button[aria-label="${label === NAMES.compact ? NAMES.expand : NAMES.compact}"]`);
       if (other) return other;
     }
+    // Not to Stop: a second Enter on Dismiss would end the recording.
+    if (label === NAMES.dismissAlarm) return sheet.current;
     if (mode === 'recording') return find('.cr-stop');
     return find('.cr-stage-controls .cr-record') ?? sheet.current;
   });

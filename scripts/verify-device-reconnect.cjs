@@ -20,6 +20,10 @@ const WAIT_MS = 180000;
 /** --manual: the person starts and stops the take; the app stays open afterwards. */
 const MANUAL = process.argv.includes('--manual');
 const MANUAL_MS = 30 * 60000;
+/** How long the device is recorded after its latest return before the script clicks Stop. */
+const AFTER_RETURN_MS = 10000;
+/** How far the microphone track's length may be from the take's. */
+const MIC_TOLERANCE_MS = 100;
 const result = { runId, dataRoot, serial, timeline: [], checks: {}, pageErrors: [] };
 let child, browser, page, ownsRecording = false;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -119,8 +123,8 @@ function brightest(video, seconds) {
     }
     result.sessionId = (await invoke('get_recording_status')).sessionId;
     say(MANUAL ? 'Recording started.' : 'RECORDING. Pull the device\'s USB cable now, and keep it out at least 5 s.');
-    // Follows the device until the take stops (manual) or until it has dropped and come back.
-    let last = 'connected', shotWhileGone = false;
+    // Follows the device until the take stops (manual) or until it has dropped, come back and stayed for AFTER_RETURN_MS.
+    let last = 'connected', shotWhileGone = false, stopAt = null;
     const began = Date.now();
     while (true) {
       const status = await invoke('get_recording_status');
@@ -131,16 +135,23 @@ function brightest(video, seconds) {
         last = status.device;
         if (last === 'reconnecting' && !shotWhileGone) {
           shotWhileGone = true;
-          await delay(1000);
-          result.checks.dockWhileGone = (await dock.innerText()).replace(/\s+/g, ' ');
+          // Read in one step with the wait: a device can be back within a second or two.
+          const text = await page.waitForFunction(() => {
+            const text = document.querySelector('[role="group"][aria-label="Recording controls"]')?.innerText;
+            return text?.includes('Reconnecting to') && text;
+          }, null, { timeout: 5000 }).then(handle => handle.jsonValue(), () => dock.innerText());
+          result.checks.dockWhileGone = text.replace(/\s+/g, ' ');
           await page.screenshot({ path: path.join(output, 'reconnecting.png') });
         }
+        stopAt = null;
         if (last === 'connected') {
           // The preview's stream ended with the device and starts again with it.
           const back = await page.waitForFunction(() => document.querySelector('.preview-image')?.naturalWidth > 100, null, { timeout: 20000 }).then(() => true, () => false);
           (result.checks.previewAfterReturn ??= []).push(back);
           say(back ? 'Preview is live again.' : 'Preview did not come back within 20 s.');
           await page.screenshot({ path: path.join(output, 'reconnected.png') });
+          stopAt = Date.now() + AFTER_RETURN_MS;
+          if (!MANUAL) say(`Device recorded again. Recording ${AFTER_RETURN_MS / 1000} s more, then Stop.`);
         }
       }
       // The alarm banner over the preview, 3 s after the drop if the device is not back by then.
@@ -156,9 +167,7 @@ function brightest(video, seconds) {
         }
       }
       if (status.error) result.timeline.push({ error: status.error, elapsedMs: status.elapsedMs });
-      if (!MANUAL && result.timeline.some(item => item.device === 'connected')) {
-        say('Device recorded again. Recording 10 s more, then Stop.');
-        await delay(10000);
+      if (!MANUAL && stopAt !== null && Date.now() >= stopAt) {
         await page.getByRole('button', { name: 'Stop', exact: true }).click();
         break;
       }
@@ -207,6 +216,8 @@ function brightest(video, seconds) {
     const mic = path.join(session.folderPath, 'mic.wav');
     if (fs.existsSync(mic)) {
       const track = readWav(mic);
+      result.checks.micMs = track.samples.length / track.rate * 1000;
+      assert(Math.abs(result.checks.micMs - timing.recordingStopMs) <= MIC_TOLERANCE_MS, `The microphone track lasts ${result.checks.micMs} ms, the take ${timing.recordingStopMs} ms.`);
       // A score well above 1 means the tone stands out of its neighbours in the microphone.
       result.checks.sounds = {
         changes: result.timeline.filter(item => item.device).map(item => ({
@@ -220,7 +231,11 @@ function brightest(video, seconds) {
     // In review; with --manual the person may already be playing it, or in another menu.
     if (!MANUAL) await page.getByRole('button', { name: 'Play', exact: true }).or(page.getByRole('button', { name: 'Pause', exact: true })).waitFor();
     await page.screenshot({ path: path.join(output, 'review.png') });
+    // The app reads the finished session on its own poll, so its note can follow the script's.
+    if (session.deviceGaps?.length) await page.locator('.cr-session-header').getByText('of device video missing').waitFor().catch(() => {});
     result.checks.header = (await page.locator('.cr-session-header').innerText()).replace(/\s+/g, ' ');
+    assert(!session.deviceGaps?.length || result.checks.header.includes('of device video missing'), `The header does not note the missing video: ${result.checks.header}`);
+    assert(!drops || result.checks.dockWhileGone.includes('Reconnecting to'), `The dock did not say it was reconnecting: ${result.checks.dockWhileGone}`);
     assert((result.checks.previewAfterReturn ?? []).every(Boolean), 'The preview did not start again after the device returned.');
     assert(!result.pageErrors.length, 'Desktop page errors occurred.');
     result.passed = true;

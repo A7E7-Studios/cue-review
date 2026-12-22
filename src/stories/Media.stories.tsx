@@ -35,6 +35,8 @@ const windowsSources: CaptureSource[] = [
   { id: 'camera:c920', name: 'HD Pro Webcam C920', kind: 'camera', available: true },
 ];
 const microphones = [{ id: 'microphone', name: 'Studio microphone' }, { id: 'headset', name: 'Headset microphone' }];
+// What the backend says when the device a preview shows is gone.
+const PREVIEW_ENDED = 'Preview stream ended. Check that the source is connected and available.';
 const takeOneSegments = twoTakeTranscript.segments.filter(segment => segment.startMs < takeTwoStartMs);
 const recordingTakeTwo: Transcript = { takes: [{ index: 1, startMs: 0 }], segments: [...takeOneSegments, ...takeTwoLiveTranscript.segments] };
 
@@ -121,10 +123,12 @@ function Workspace({ scenario, compact, focused: initiallyFocused }: Args) {
         onOpenFolder={() => setNotice('Open folder selected.')} copyDisabled={recording || scenario === 'processing'} onCopyForAgent={() => setNotice('Agent instructions copied.')}
         deviceVideoMissingMs={scenario === 'device-gap' ? 12000 : undefined}/>
       <MediaStage mode={recording ? 'recording' : draft ? 'draft' : 'review'} focused={focused} sourceName={sourceName}
-        previewUrl={(recording || scenario === 'draft') ? sample : undefined}
-        empty={draft ? captureEmptyState({ source }) : reviewEmptyState({ processing: scenario === 'processing' })}
+        previewUrl={((recording && scenario !== 'recording-reconnecting') || scenario === 'draft') ? sample : undefined}
+        previewError={scenario === 'recording-reconnecting' ? PREVIEW_ENDED : undefined}
+        onRetryPreview={() => setNotice('Retry selected.')}
+        empty={draft || recording ? captureEmptyState({ source, previewError: scenario === 'recording-reconnecting' ? PREVIEW_ENDED : undefined }) : reviewEmptyState({ processing: scenario === 'processing' })}
         videoSrc={playable ? sample : undefined} videoProps={{ poster: sample, onClick: () => setPlaying(value => !value) }}
-        alarm={lost ? <DeviceVideoAlarm sourceName={sourceName} lostAtMs={4000} hasMicrophone dismissed={alarmDismissed} onDismiss={() => setAlarmDismissed(true)}/> : undefined}>
+        alarm={lost ? <DeviceVideoAlarm sourceName={sourceName} lostAtMs={4000} hasMicrophone muted={muted} dismissed={alarmDismissed} onDismiss={() => setAlarmDismissed(true)}/> : undefined}>
         {controls}
       </MediaStage>
       {notice && <p role="status" style={{ position: 'fixed', bottom: 12, left: 12, margin: 0, padding: '6px 10px', borderRadius: 8, background: 'var(--color-pill)', fontSize: 12 }}>{notice}</p>}

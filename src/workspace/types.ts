@@ -182,6 +182,8 @@ export interface DeviceVideoAlarmProps {
   lostAtMs?: number;
   /** The take records a microphone: "· recording microphone only"; otherwise "· waiting for it to come back". */
   hasMicrophone: boolean;
+  /** The microphone is muted: "· microphone muted". */
+  muted?: boolean;
   /** Dismiss was clicked for this loss: the alarm is silent and the button gone; the banner stays, without its pulse. */
   dismissed?: boolean;
   /** Labelled NAMES.dismissAlarm. */
@@ -197,7 +199,7 @@ export interface RecordingDockProps {
   audioLevel?: number;
   /** The locked source, shown as a disabled button. */
   sourceName: string;
-  /** The source is an Android or Quest device that dropped off USB: the source reads NAMES.reconnectingTo(sourceName) in the warning tone, and a status announces it. */
+  /** The source is an Android or Quest device whose video is lost: the source reads NAMES.reconnectingTo(sourceName) in the warning tone, and a status announces it. */
   reconnecting?: boolean;
   hasMicrophone: boolean;
   /** The recorded microphone's device name; the chip shows its short form and its tooltip the whole name. */
@@ -334,7 +336,7 @@ export const NAMES = {
   renameRecording: 'Rename recording',
   openRecordingFolder: 'Open recording folder',
   copyForAgent: 'Copy for agent',
-  /** The note under the title of a session whose device dropped off USB: "12 s of device video missing". */
+  /** The note under the title of a session whose device was lost while it was recorded: "12 s of device video missing". */
   deviceVideoMissing: (duration: string) => `${duration} of device video missing`,
 
   // Media
@@ -381,7 +383,7 @@ export const NAMES = {
   compact: 'Compact',
   expand: 'Expand',
   stop: 'Stop',
-  /** The dock's source while its device is off USB, and the status that announces it. */
+  /** The dock's source while its device is lost, and the status that announces it. */
   reconnectingTo: (source: string) => `Reconnecting to ${source}…`,
   /** The alarm banner over the preview while a recorded device's video is lost, and its Dismiss. */
   deviceVideoLost: (source: string, since?: string) => since ? `${source} video lost since ${since}` : `${source} video lost`,

@@ -26,7 +26,7 @@ export type SourceIdentity =
   | { kind: 'display'; device: string; left: number; top: number; right: number; bottom: number };
 /** A take's own video on the session timeline. Take 1's is `videoPath`, take N's `<folderPath>/takes/<N>/video.mp4`. */
 export interface TakeVideo { take: number; startMs: number; durationMs: number }
-/** A stretch of the session timeline, in ms, with no device video: the device was off USB, and the video is black there. */
+/** A stretch of the session timeline, in ms, with no device video: the device was lost, and the video is black there. */
 export interface DeviceGap { startMs: number; endMs: number }
 /**
  * `takes` is absent for sessions recorded before takes existed; `sourceIdentity` for sessions recorded before identities
@@ -64,7 +64,7 @@ export interface RecordingStatus { state: 'idle' | 'recording' | 'processing' | 
   device?: DeviceLink;
   /** While `device` is `reconnecting`: when the device's last frame came, in ms on the take's clock like `elapsedMs`. */
   deviceLostAtMs?: number }
-/** Whether a recording's Android or Quest device is on USB (`connected`) or gone and awaited (`reconnecting`). */
+/** Whether a recording's Android or Quest device is recorded (`connected`) or lost and awaited (`reconnecting`). */
 export type DeviceLink = 'connected' | 'reconnecting';
 /** A language the speech model knows: its code (`en`, `de`, `nl`) and English name. */
 export interface SpeechLanguage { code: string; name: string }

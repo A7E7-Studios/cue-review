@@ -25,6 +25,13 @@ describe('DeviceVideoAlarm', () => {
     expect(screen.queryByRole('button', { name: NAMES.dismissAlarm })).not.toBeInTheDocument();
   });
 
+  it('says that the microphone is muted', () => {
+    const { rerender } = render(<DeviceVideoAlarm sourceName="Quest 3" lostAtMs={4_000} hasMicrophone muted onDismiss={() => {}}/>);
+    expect(screen.getByRole('alert')).toHaveTextContent('Quest 3 video lost since 00:04 · microphone muted');
+    rerender(<DeviceVideoAlarm sourceName="Quest 3" lostAtMs={4_000} hasMicrophone onDismiss={() => {}}/>);
+    expect(screen.getByRole('alert')).toHaveTextContent('recording microphone only');
+  });
+
   it('takes the Live badge’s place over the preview', () => {
     const alarm = <DeviceVideoAlarm sourceName="Quest 3" lostAtMs={0} hasMicrophone onDismiss={() => {}}/>;
     const { rerender } = render(<MediaStage mode="recording" previewUrl="http://127.0.0.1:9999/live" sourceName="Quest 3"/>);

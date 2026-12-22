@@ -109,13 +109,16 @@ describe('RecordingDock', () => {
     const source = within(dock).getByRole('button', { name: 'Reconnecting to Quest 3…' });
     expect(source).toBeDisabled();
     expect(source).toHaveAttribute('data-reconnecting', 'true');
-    expect(source.title).toMatch(/^Quest 3 dropped off USB\./);
+    expect(source.title).toBe('Quest 3 sends no video. The microphone keeps recording, and Quest 3 is recorded again once its video is back.');
     expect(within(dock).getByRole('status')).toBe(status);
     expect(status).toHaveTextContent(/^Reconnecting to Quest 3…$/);
     // The rest of the dock records on: the timer, the microphone and Stop.
     expect(within(dock).getByRole('timer', { name: 'Take 2 elapsed time' })).toHaveTextContent('00:08');
     expect(within(dock).getByRole('button', { name: 'Mute microphone' })).toBeEnabled();
     expect(within(dock).getByRole('button', { name: 'Stop' })).toBeEnabled();
+    // Without a microphone, the tooltip does not claim one records.
+    rerender(<RecordingDock {...props({ sourceName: 'Quest 3', reconnecting: true, hasMicrophone: false })} platform="windows"/>);
+    expect(source.title).toBe('Quest 3 sends no video. Quest 3 is recorded again once its video is back.');
     // It is back: the dock is as before.
     rerender(<RecordingDock {...props({ sourceName: 'Quest 3', reconnecting: false })} platform="windows"/>);
     expect(within(dock).getByRole('button', { name: 'Quest 3' })).not.toHaveAttribute('data-reconnecting');

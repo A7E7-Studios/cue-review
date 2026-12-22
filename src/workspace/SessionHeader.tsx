@@ -30,7 +30,7 @@ export function SessionHeader({ title, draft, renameDisabled, onRename, onOpenFo
   return <header className="cr-session-header">
     {note ? <div className="cr-session-heading">
       {heading}
-      <p className="cr-session-note" title="The device dropped off USB while recording. The video is black where it was gone; the microphone has no gap.">
+      <p className="cr-session-note" title="The device's video was lost while recording. The video is black there.">
         {NAMES.deviceVideoMissing(formatMissing(missing))}
       </p>
     </div> : heading}

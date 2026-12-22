@@ -74,10 +74,10 @@ const enterCompact: Story['play'] = async ({ canvasElement }) => {
   await expect(await canvas.findByRole('button', { name: 'Expand' })).toBeVisible();
   await expect(canvas.getByRole('button', { name: 'Stop' })).toBeVisible();
 };
-// The recorded Quest's video stays lost: the alarm banner shows 3 s after the app sees it, over the preview.
+// The recorded Quest's video stays lost: the alarm banner shows over the preview at once, since the last frame is already more than 3 s old.
 const videoLost: Story['play'] = async ({ canvasElement }) => {
   const canvas = within(canvasElement);
-  const alarm = await canvas.findByRole('alert', {}, { timeout: 6000 });
+  const alarm = await canvas.findByRole('alert');
   await expect(alarm).toHaveTextContent('Quest 3 video lost since 08:52 · recording microphone only');
   await expect(within(alarm).getByRole('button', { name: 'Dismiss alarm' })).toBeVisible();
 };

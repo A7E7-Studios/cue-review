@@ -6,6 +6,8 @@ code:
   - src-tauri/src/lib.rs
   - src-tauri/src/models.rs
   - src-tauri/src/store.rs
+  - src-tauri/src/takes.rs
+  - src-tauri/src/bin/cue.rs
   - src/backend.ts
   - src/App.tsx
   - src/app/
@@ -16,10 +18,10 @@ code:
 ## Purpose
 
 An Android phone or a Quest that drops off USB, or a Quest that stops sending frames, in the
-middle of a recording does not end the recording. The take keeps the microphone, picks the device up again as
-soon as it is back, and shows the missing seconds as black. The reviewer hears when the device
-goes and when it returns, an alarm sounds for as long as the video stays lost, and the finished
-session says how much device video is missing.
+middle of a recording does not end the recording. The take keeps the microphone, picks the device
+up again as soon as it is back, and shows the missing seconds as black. The reviewer hears when
+the device goes and when it returns, an alarm sounds for as long as the video stays lost, and the
+finished session says how much device video is missing.
 
 ## Requirements
 
@@ -38,17 +40,26 @@ review.
 - **PROOF** test: scripts/verify-device-reconnect.cjs
 - **PROOF** headset: open
 
-#### Scenario: The ADB server stopped while the device was away
-- **GIVEN** a take records a device, and the ADB server stops while the device is gone
-- **WHEN** the device is back, and the ADB server takes longer than 5 s to start again
-- **THEN** device video resumes in the same take
+#### Scenario: The ADB server restarts in the middle of a take
+- **GIVEN** a take records a device on a PC where the ADB server needs several seconds to start
+- **WHEN** another program restarts the ADB server
+- **THEN** the app waits for the server to start and records the device again into the same take
 - **PROOF** test: src-tauri/src/device_link.rs::tests::asks_adb_long_enough_for_its_server_to_start
 - **PROOF** desk: open
+
+#### Scenario: The device is back but cannot be recorded
+- **GIVEN** a take records a device that dropped off USB
+- **WHEN** ADB sees the device again but recording it keeps failing, as with a headset asleep
+- **THEN** the app keeps trying, at most every ten seconds, and stopping the take does not wait for it
+- **PROOF** test: src-tauri/src/device_link.rs::tests::a_scrcpy_that_keeps_failing_is_started_less_and_less
+- **PROOF** test: src-tauri/src/device_link.rs::tests::stop_does_not_wait_for_adb
 
 #### Scenario: The device is not back before Stop
 - **GIVEN** a take records a device that dropped off USB
 - **WHEN** the reviewer stops the take before the device is back
 - **THEN** the take is ready, with device video up to the drop and the microphone to the end
+- **AND** a drop at the moment of Stop does not make the take an error
+- **PROOF** test: src-tauri/src/device_link.rs::tests::a_drop_just_before_stop_fails_no_take
 - **PROOF** test: src-tauri/src/device_link.rs::tests::actual_device_segments_black_out_the_gaps
 
 ### Requirement: A Quest that stops sending frames is recorded again
@@ -65,6 +76,7 @@ reviewer about.
 - **PROOF** test: src-tauri/src/device_link.rs::tests::a_quest_without_new_frames_is_recorded_again
 - **PROOF** test: src/app/deviceVideoAlarm.test.ts::device video alarm counts from the last frame, not from when the loss was noticed
 - **PROOF** test: src-tauri/src/device_link.rs::tests::frames_are_counted_from_the_fps_lines
+- **PROOF** test: src-tauri/src/device_link.rs::tests::a_quest_that_keeps_stalling_is_started_less_and_less
 - **PROOF** headset: open
 
 ### Requirement: A phone's still screen is no loss
@@ -91,6 +103,12 @@ and an agent taking a frame there would treat it as what the device showed.
 - **PROOF** test: src-tauri/src/device_link.rs::tests::actual_device_segments_black_out_the_gaps
 - **PROOF** desk: open
 
+#### Scenario: A phone whose screen stood still before the drop
+- **GIVEN** a take records a phone, which sends no frames while nothing on its screen changes
+- **WHEN** its screen stands still for a while and the phone then drops off USB
+- **THEN** the video shows the still screen until the drop and is black only from there
+- **PROOF** test: src-tauri/src/device_link.rs::tests::actual_device_segments_hold_a_still_screen_and_leave_out_empty_ones
+
 ### Requirement: The reviewer hears the device go and come back
 The app SHALL play a sound when a recording's device drops and another when it is recorded again,
 and show in the recording dock that it is reconnecting, because a reviewer in a headset does not
@@ -111,20 +129,27 @@ look at the PC.
 ### Requirement: An alarm sounds while the device video stays lost
 The app SHALL, while a device take has had no device video for more than 3 s, sound an alarm on
 the PC every 3 s, show a red banner over the preview that says since when the video is lost and
-that the microphone still records, and flash the app's taskbar button, until device video resumes
-or the reviewer dismisses it, because a reviewer in a headset does not look at the PC and would
+what still records, and flash the app's taskbar button while CueReview is not in front, until
+device video resumes or the reviewer dismisses it, because a reviewer in a headset does not look at the PC and would
 otherwise record on without video until Stop.
 
 #### Scenario: The device video is lost for longer than a moment
 - **GIVEN** a take records a Quest 3 with a microphone
 - **WHEN** its video is lost at 08:52 on the take's timer and is not back 3 s later
-- **THEN** the PC sounds the alarm every 3 s, the app's taskbar button flashes, and a red banner over the preview reads "Quest 3 video lost since 08:52 · recording microphone only"
+- **THEN** the PC sounds the alarm every 3 s, the app's taskbar button flashes while another window is in front, and a red banner over the preview reads "Quest 3 video lost since 08:52 · recording microphone only"
 - **AND** once device video resumes, the alarm, the flash and the banner stop
 - **PROOF** test: src/app/deviceVideoAlarm.test.ts::device video alarm sounds every 3 s from 3 s after the loss until the video is back
 - **PROOF** test: src/workspace/DeviceVideoAlarm.test.tsx::DeviceVideoAlarm says since when the video is lost
 - **PROOF** test: src/App.test.tsx::local setup recovery and request races alarms while a device's video stays lost and stops when it is back
 - **PROOF** desk: open
 - **PROOF** headset: open
+
+#### Scenario: The video is lost while no microphone records
+- **GIVEN** a take records a device without a microphone, or with it muted
+- **WHEN** the device's video stays lost for more than 3 s
+- **THEN** the banner says "waiting for it to come back", or "microphone muted", in place of "recording microphone only"
+- **PROOF** test: src/workspace/DeviceVideoAlarm.test.tsx::DeviceVideoAlarm stays without its button after Dismiss, and says what records without a microphone
+- **PROOF** test: src/workspace/DeviceVideoAlarm.test.tsx::DeviceVideoAlarm says that the microphone is muted
 
 #### Scenario: The reviewer dismisses the alarm
 - **GIVEN** the alarm sounds for a device's lost video
@@ -145,4 +170,11 @@ why part of it is black.
 - **WHEN** the reviewer opens the session
 - **THEN** the session is ready and notes that 12 s of device video are missing
 - **PROOF** test: src/workspace/SessionHeader.test.tsx::SessionHeader notes the device video a take is missing
+- **PROOF** test: src/App.test.tsx::local setup recovery and request races notes the device video an opened session is missing
 - **PROOF** desk: open
+
+#### Scenario: A later take, or one that ends in an error, has a gap
+- **GIVEN** a session's second take lost its device for a while
+- **WHEN** the take ends, even with a capture error that leaves its video usable
+- **THEN** its gap counts in the session, at the take's place on the session timeline
+- **PROOF** test: src-tauri/src/takes.rs::tests::stopping_a_take_keeps_its_own_video_on_the_timeline

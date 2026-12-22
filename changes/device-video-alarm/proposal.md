@@ -12,25 +12,22 @@ The owner reviewed in a Quest 3 for 21 minutes, and the take kept only the first
 The ADB server had been stopped under the running recording, scrcpy ended with it, and the rest
 was microphone over a black screen. Nothing told the reviewer, who wore the headset, so they found
 out at the end. The reconnect of `device-capture-reconnect` picks a dropped device up again, but
-on this PC it would not have: it gives `adb get-state` 3 s, a stopped ADB server takes about 5.3 s
-to start here, and a client stopped before that takes the starting server down with it, so every
-retry failed the same way. And a Quest's capture that stays up but stops delivering frames (a
+for as long as that takes, nothing but one short sound tells a reviewer in a headset. And a Quest's capture that stays up but stops delivering frames (a
 sleeping headset, a stalled stream) records a frozen frame with no signal at all.
 
 ## What changes
 
 - While a device take has no device video for more than 3 s, the PC sounds a loud alarm every
   3 s, a red banner over the preview reads "Quest 3 video lost since 08:52 · recording microphone
-  only", and the app's taskbar button flashes, until device video resumes. Scenario: The device
-  video is lost for longer than a moment.
+  only", and the app's taskbar button flashes while another window is in front, until device video
+  resumes. Without a microphone, or with it muted, the banner says so instead. Scenarios: The
+  device video is lost for longer than a moment; The video is lost while no microphone records.
 - Dismiss on the banner silences the alarm and the flash for this loss; the banner stays until
   the video is back, and a later loss alarms again. Scenario: The reviewer dismisses the alarm.
 - A Quest's capture that delivers no new frame for 5 s counts as lost: it is ended and the Quest
   recorded again, as after a drop, black in between, and the alarm starts at once. Scenario: The
   Quest stops sending frames. A phone is not judged by its frames. Scenario: A phone rests on one
   screen.
-- Asking ADB whether the device is back waits for a starting ADB server, so a reconnect also
-  works after the server stopped. Scenario: The ADB server stopped while the device was away.
 
 ## Settled questions
 
@@ -55,14 +52,16 @@ sleeping headset, a stalled stream) records a frozen frame with no signal at all
   alarms at once. It is a hi-lo siren: four 140 ms square-wave tones,
   B5 and G5 alternating, at about twice the loudness of those sounds, on the PC's default output.
 - "Since" is the last frame the PC received from a Quest, on the take's timer (to the second on
-  Windows, where scrcpy reports its frames every second; for a phone and elsewhere, when scrcpy
-  ended). Without a
-  microphone the banner reads "· waiting for it to come back" instead.
+  Windows, where scrcpy reports its frames every second; for a phone and elsewhere, when the
+  device was lost). Without a microphone the banner reads "· waiting for it to come back" instead,
+  and while it is muted "· microphone muted".
 - The banner lies across the top of the preview, in place of the Live badge, in the record red
   with white text, and pulses until Dismiss (it holds still under reduced motion). In compact mode it sits
   above the dock.
-- The taskbar flash is Windows' attention flash, which also stops once CueReview is in front; on
-  macOS the Dock icon bounces.
+- The taskbar flash is Windows' attention flash: it does not start while CueReview is in front, and
+  it stops once CueReview comes to the front; on macOS the Dock icon bounces.
+- After Dismiss, the keyboard focus goes to the page and not to Stop, so a second press of Enter
+  does not end the recording.
 - **The frame check judges a Quest only.** It carries out Q2 where it holds: a worn Quest draws
   every frame anew (in a Quest 3 take of 531 s no two frames were more than 0.05 s apart), while a
   phone sends none on a still screen, where the check would have cut the take into pieces and
@@ -74,8 +73,9 @@ sleeping headset, a stalled stream) records a frozen frame with no signal at all
 - A stalled capture is ended and started again rather than left running, so the stretch is black
   like any gap. A Quest that sends no first frame after the restart (a headset asleep) stays lost,
   and alarming, until it does.
-- ADB gets 30 s to answer `get-state`, enough for a starting server; Stop cancels the question at
-  once.
+  One that stalls again and again is started again after a growing wait, up to 10 s.
+- The wait for a starting ADB server, planned here in Q6, is part of `device-capture-reconnect`,
+  whose own scenario needs it.
 
 ## Out of scope
 
