@@ -39,7 +39,7 @@ until the server ended, that is, indefinitely.
   the app's setup.
 - 30 s, about five times the measured start, leaves room for slower PCs. An ADB that never answers
   now holds the whole source list, displays and windows included, for up to 30 s instead of 5 s,
-  because one call lists them all.
+  because one call lists them all; at launch the microphone list and Record wait for it too.
 - `deps`, through which every tool of the app and of `cue` starts (`deps::command`, and the speech
   runtime's own start check), drops the inheritable flag of the process's own standard handles
   before the first tool starts, rather than each binary at
