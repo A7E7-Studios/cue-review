@@ -15,12 +15,13 @@ const sources: CaptureSource[] = [
 ];
 const microphones = [{ id: 'mic1', name: 'Studio microphone' }, { id: 'mic2', name: 'Headset microphone' }];
 
-function Harness({ platform = 'windows', ...overrides }: Partial<CaptureControlsViewProps> & { initialMenu?: CaptureMenu | null }) {
+function Harness({ platform = 'windows', initialSource = 'display', ...overrides }: Partial<CaptureControlsViewProps> & { initialMenu?: CaptureMenu | null; initialSource?: string }) {
   const [menu, setMenu] = useState<CaptureMenu | null>(overrides.initialMenu ?? null);
-  const [sourceId, setSourceId] = useState('display');
+  const [sourceId, setSourceId] = useState(initialSource);
   const [microphoneId, setMicrophoneId] = useState<string | undefined>('mic1');
+  const listed = overrides.sources ?? sources;
   const props: CaptureControlsProps = {
-    sources, source: sources.find(item => item.id === sourceId), microphones, microphoneId, microphoneUnavailable: false,
+    sources: listed, source: listed.find(item => item.id === sourceId), microphones, microphoneId, microphoneUnavailable: false,
     systemAudio: false, muted: false, menu, onMenu: setMenu, onSelectSource: setSourceId, onSelectMicrophone: setMicrophoneId,
     onSystemAudio: vi.fn(), onMuted: vi.fn(), onRefreshSources: vi.fn(), onRefreshMicrophones: vi.fn(),
     locked: false, busy: false, recordLabel: 'Record', recordDisabled: false, onRecord: vi.fn(), ...overrides,
@@ -66,6 +67,35 @@ describe('CaptureControls', () => {
       expect(trigger).toHaveAttribute('aria-expanded', 'false');
       expect(trigger).toHaveFocus();
     }
+  });
+  it('keeps a scrolled list where it is through a resize and a scroll outside it', async () => {
+    const user = userEvent.setup();
+    const many = Array.from({ length: 30 }, (_, index): CaptureSource => ({ id: `window${index}`, name: `Window ${index}`, kind: 'window', available: true }));
+    render(<div className="page"><Harness sources={many} initialSource="window0"/></div>);
+    await user.click(screen.getByRole('button', { name: 'Window 0' }));
+    const list = screen.getByRole('group', { name: 'Capture sources' });
+    const panel = list.closest<HTMLElement>('.cr-popover')!;
+    // As a browser does: laid out without its height cap, the panel fits its whole list, which
+    // then has nothing to scroll and returns to its top.
+    const measured = vi.spyOn(panel, 'getBoundingClientRect').mockImplementation(() => {
+      if (!panel.style.maxHeight) list.scrollTop = 0;
+      return DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 400 });
+    });
+    list.scrollTop = 240;
+    list.dispatchEvent(new Event('scroll'));
+    expect(list.scrollTop).toBe(240);
+    // Both of these place the picker again.
+    measured.mockClear();
+    window.dispatchEvent(new Event('resize'));
+    expect(measured).toHaveBeenCalled();
+    expect(list.scrollTop).toBe(240);
+    measured.mockClear();
+    document.querySelector('.page')!.dispatchEvent(new Event('scroll'));
+    expect(measured).toHaveBeenCalled();
+    expect(list.scrollTop).toBe(240);
+    // The picker is still open, and its last source can be chosen.
+    await user.click(within(screen.getByRole('group', { name: 'Capture sources' })).getByRole('button', { name: 'Window 29' }));
+    expect(screen.getByRole('button', { name: 'Window 29' })).toHaveFocus();
   });
   it('moves through options with arrows, Home, End and typeahead, keeping one tab stop', async () => {
     const user = userEvent.setup();
@@ -131,14 +161,52 @@ describe('CaptureControls', () => {
     const trigger = screen.getByRole('button', { name: 'Microphone unavailable' });
     await user.click(trigger);
     const list = screen.getByRole('group', { name: 'Microphone options' });
-    expect(within(list).getByRole('button', { name: 'Previously selected microphone · unavailable' })).toHaveAttribute('aria-pressed', 'true');
+    const previous = within(list).getByRole('button', { name: 'Previously selected microphone · unavailable' });
+    expect(previous).toHaveAttribute('aria-pressed', 'true');
     expect(within(list).getByRole('button', { name: 'No microphone' })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByText('Reconnect the selected microphone and refresh microphones, choose another input, or select No microphone.')).toBeVisible();
+    // Its help is in its own row, as its description, like an unavailable source's.
+    const help = 'Reconnect the selected microphone and refresh microphones, choose another input, or select No microphone.';
+    expect(screen.getByText(help)).toBeVisible();
+    expect(screen.getByText(help).closest('.cr-option')).toBe(previous);
+    expect(previous).toHaveAccessibleDescription(help);
     await user.click(screen.getByRole('checkbox', { name: 'Mute microphone' }));
     expect(onMuted).toHaveBeenCalledWith(true);
     await user.click(within(list).getByRole('button', { name: 'No microphone' }));
     expect(screen.queryByRole('group', { name: 'Microphone options' })).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
+  });
+  it('keeps the help of the chosen source in its own row, never between the sources under it', async () => {
+    const user = userEvent.setup();
+    const waiting = 'Connect a USB device, enable USB debugging, accept its authorization prompt, and refresh sources. Android platform-tools and scrcpy must be installed.';
+    const authorized = 'USB device authorized for scrcpy capture.';
+    const listed: CaptureSource[] = [
+      { id: 'display', name: 'Display 1', kind: 'display', available: true },
+      { id: 'android:waiting', name: 'Android / Quest — waiting for device', kind: 'android', available: false, detail: waiting },
+      { id: 'android:quest', name: 'Quest 3', kind: 'quest', available: true, detail: authorized },
+      { id: 'camera', name: 'HD Pro Webcam C920', kind: 'camera', available: true },
+    ];
+    render(<Harness sources={listed} initialSource="android:waiting" initialMenu="source"/>);
+    let list = screen.getByRole('group', { name: 'Capture sources' });
+    const chosen = within(list).getByRole('button', { name: 'Android / Quest — waiting for device · unavailable' });
+    // Drawn once, inside the chosen source's own row, which keeps its name and is described by it.
+    expect(screen.getByText(waiting).closest('.cr-option')).toBe(chosen);
+    expect(chosen).toHaveAccessibleDescription(waiting);
+    // The next source is the next row, with none of that help in it; other sources show none of theirs.
+    expect(chosen.nextElementSibling).toBe(within(list).getByRole('button', { name: 'Quest 3' }));
+    expect(within(list).getByRole('button', { name: 'HD Pro Webcam C920' })).not.toHaveTextContent(waiting);
+    expect(screen.queryByText(authorized)).not.toBeInTheDocument();
+    // An available source's help describes it without changing its name.
+    await user.click(within(list).getByRole('button', { name: 'Quest 3' }));
+    await user.click(screen.getByRole('button', { name: 'Quest 3' }));
+    list = screen.getByRole('group', { name: 'Capture sources' });
+    expect(within(list).getByRole('button', { name: 'Quest 3' })).toHaveAccessibleDescription(authorized);
+    expect(screen.getByText(authorized).closest('.cr-option')).toBe(within(list).getByRole('button', { name: 'Quest 3' }));
+    expect(screen.queryByText(waiting)).not.toBeInTheDocument();
+    // A source without help shows none.
+    await user.click(within(list).getByRole('button', { name: 'HD Pro Webcam C920' }));
+    await user.click(screen.getByRole('button', { name: 'HD Pro Webcam C920' }));
+    expect(within(screen.getByRole('group', { name: 'Capture sources' })).getByRole('button', { name: 'HD Pro Webcam C920' })).not.toHaveAttribute('aria-describedby');
+    expect(screen.queryByText(authorized)).not.toBeInTheDocument();
   });
   it('names the microphone trigger Muted or No microphone, and locks the pickers', () => {
     const { rerender } = render(<Harness muted/>);

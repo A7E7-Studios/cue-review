@@ -39,6 +39,19 @@ because a reviewer expects the same control to open and dismiss its choices.
 - **AND** switching pickers, Escape, tabbing to a control outside the picker and clicking outside still dismiss the open picker
 - **PROOF** test: scripts/verify-picker-toggle.cjs
 
+### Requirement: A long picker list scrolls
+The app SHALL let the reviewer scroll a source or microphone list that is taller than the room
+beside its trigger, and keep the list where they scrolled it while the picker stays open, because
+the sources past the fold are otherwise out of reach.
+
+#### Scenario: Scrolling to the last source
+- **GIVEN** the source picker lists more sources than fit in the window
+- **WHEN** the reviewer scrolls the list down
+- **THEN** the list stays where they scrolled it and the last source can be chosen
+- **AND** resizing the window or scrolling the page re-places the picker without moving its list
+- **PROOF** test: src/workspace/CaptureControls.test.tsx::CaptureControls keeps a scrolled list where it is through a resize and a scroll outside it
+- **PROOF** desk: open
+
 ### Requirement: The dock does not repeat which take is recording
 The app SHALL show no "Take N" label in the dock and no caption under it, because the transcript's
 "Take N · recording" divider already says which take is recording, and a label that appears from
@@ -67,6 +80,29 @@ record right beside it.
   Record as an icon, each still named for screen readers
 - **PROOF** test: src/workspace/CaptureControls.test.tsx::CaptureControls as the recording bar is one named bar holding the pickers and Record in a draft
 - **PROOF** test: src/App.test.tsx::recording and processing starts a new recording with the display and microphone chosen in the recording bar
+
+### Requirement: A picker's help stays in its choice's row
+The app SHALL show the help of the chosen source or microphone, why it is unavailable and what to
+do, in that choice's own row of the picker, under its name, and SHALL open the picker with that row
+in view, because help drawn apart from its row meets whatever row a scrolling list cuts off and
+hides that source's name.
+
+#### Scenario: Opening the picker on a source that waits for a device
+- **GIVEN** a new recording with displays, many windows, "Android / Quest — waiting for device"
+  chosen and a webcam listed after it, in a window too short for the whole list
+- **WHEN** the reviewer opens the source picker
+- **THEN** the chosen source's row shows its name, "Unavailable" and its help under them, wholly
+  in view
+- **AND** the webcam's row starts below that row, its name readable, and no help is drawn outside
+  a row
+- **PROOF** test: src/workspace/CaptureControls.test.tsx::CaptureControls keeps the help of the chosen source in its own row, never between the sources under it
+- **PROOF** desk: open
+
+#### Scenario: Opening the picker on a microphone that is gone
+- **GIVEN** the chosen microphone is no longer connected
+- **WHEN** the reviewer opens the microphone picker
+- **THEN** the row "Previously selected microphone · unavailable" shows its help under its name
+- **PROOF** test: src/workspace/CaptureControls.test.tsx::CaptureControls lists No microphone, the unavailable previous choice and the mute option
 
 ### Requirement: Record more uses the bar
 The app SHALL show the recording bar in review in its own row under the playback controls, with
