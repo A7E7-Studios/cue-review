@@ -38,7 +38,7 @@ could not be scrolled at all.
 ## Review
 
 At the desk, with no Android device connected: choose "Android / Quest — waiting for device" and
-open the source picker, at 900×650, at 640×480 and in the 520×320 compact window in the dark theme.
+open the source picker, at 900×650 and at 640×480, in the light and the dark theme.
 The help sits in that source's own row, which is in view, the next source's name is readable, and
 the list scrolls with the wheel and stays. The microphone picker does the same for a microphone that
 is gone.
