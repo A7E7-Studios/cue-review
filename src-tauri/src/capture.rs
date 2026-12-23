@@ -2211,6 +2211,16 @@ impl ActiveCapture {
             _ => None,
         }
     }
+    /// While a device take records without its device: when the device's
+    /// last frame came, in ms on the take's clock.
+    pub fn device_lost_at_ms(&self) -> Option<u64> {
+        match self.video.as_ref() {
+            Some(VideoCapture::Device(link)) if self.stopped.is_none() => link
+                .lost_since()
+                .map(|lost| lost.saturating_duration_since(self.epoch).as_millis() as u64),
+            _ => None,
+        }
+    }
     /// The stretches a stopped device take has no device video, in ms on its
     /// clock.
     pub fn device_gaps(&self) -> &[(u64, u64)] {
@@ -3179,6 +3189,11 @@ pub(crate) fn start_scrcpy(
         "--max-fps",
         &fps.to_string(),
     ]);
+    // Its frame rate every second, which tells the device link when frames
+    // stop; scrcpy writes its log unbuffered on Windows only.
+    if cfg!(windows) {
+        cmd.arg("--print-fps");
+    }
     if system_audio {
         cmd.args(["--audio-codec=aac", "--require-audio"]);
     } else {

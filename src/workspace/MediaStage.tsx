@@ -34,6 +34,8 @@ export function reviewEmptyState({ loading = false, processing = false }: { load
 export interface MediaStageViewProps extends MediaStageProps {
   /** The controls slot directly under the media: PlaybackBar, RecordingDock or CaptureControls. */
   children?: ReactNode;
+  /** While recording: a DeviceVideoAlarm across the top of the preview, in place of the Live badge. */
+  alarm?: ReactNode;
 }
 
 const PREVIEW_FIRST_FRAME_MS = 10_000;
@@ -44,7 +46,7 @@ const PREVIEW_DIMENSION_POLL_MS = 250;
  * sized to fit the stage in both directions (decision 1). The controls passed as
  * children sit directly under it; unused space stays below them.
  */
-export function MediaStage({ mode, previewUrl, sourceName, previewError, onPreviewError, onPreviewTimeout, onRetryPreview, videoSrc, videoKey, videoRef, videoProps, empty, focused = false, children }: MediaStageViewProps) {
+export function MediaStage({ mode, previewUrl, sourceName, previewError, onPreviewError, onPreviewTimeout, onRetryPreview, videoSrc, videoKey, videoRef, videoProps, empty, focused = false, children, alarm }: MediaStageViewProps) {
   const stage = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
@@ -91,7 +93,7 @@ export function MediaStage({ mode, previewUrl, sourceName, previewError, onPrevi
         <span>{previewError}</span>
         {onRetryPreview && <button type="button" className="cr-btn cr-pill" aria-label={NAMES.retryPreview} onClick={onRetryPreview}><Icon name="refresh" strokeWidth={1.8}/>Retry</button>}
       </p>}
-      {live && <span className="cr-live-badge"><i aria-hidden="true"/>{sourceName ? `Live · ${sourceName}` : 'Live'}</span>}
+      {live && (alarm || <span className="cr-live-badge"><i aria-hidden="true"/>{sourceName ? `Live · ${sourceName}` : 'Live'}</span>)}
     </section>
     <div ref={controls} className="cr-stage-controls">{children}</div>
   </div>;
