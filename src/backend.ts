@@ -26,7 +26,7 @@ export type SourceIdentity =
   | { kind: 'display'; device: string; left: number; top: number; right: number; bottom: number };
 /** A take's own video on the session timeline. Take 1's is `videoPath`, take N's `<folderPath>/takes/<N>/video.mp4`. */
 export interface TakeVideo { take: number; startMs: number; durationMs: number }
-/** A stretch of the session timeline, in ms, with no device video: the device was off USB, and the video is black there. */
+/** A stretch of the session timeline, in ms, with no device video: the device was lost, and the video is black there. */
 export interface DeviceGap { startMs: number; endMs: number }
 /**
  * `takes` is absent for sessions recorded before takes existed; `sourceIdentity` for sessions recorded before identities
@@ -58,10 +58,13 @@ export interface RecordingStatus { state: 'idle' | 'recording' | 'processing' | 
   transcriptRevision?: number;
   /**
    * The recorded device's link while an Android or Quest source records (`sourceId` starting `android:`): `reconnecting`
-   * from the moment it drops off USB until its video resumes. Absent for other sources and when nothing records.
+   * from the moment it drops off USB, or a Quest's capture delivers no frame for 5 s, until its video resumes. Absent for
+   * other sources and when nothing records.
    */
-  device?: DeviceLink }
-/** Whether a recording's Android or Quest device is on USB (`connected`) or gone and awaited (`reconnecting`). */
+  device?: DeviceLink;
+  /** While `device` is `reconnecting`: when the device's last frame came, in ms on the take's clock like `elapsedMs`. */
+  deviceLostAtMs?: number }
+/** Whether a recording's Android or Quest device is recorded (`connected`) or lost and awaited (`reconnecting`). */
 export type DeviceLink = 'connected' | 'reconnecting';
 /** A language the speech model knows: its code (`en`, `de`, `nl`) and English name. */
 export interface SpeechLanguage { code: string; name: string }
@@ -154,6 +157,8 @@ export const backend = {
   /** Starts measuring the devices again in the background and returns the status, now `measuring`. Rejects with a message to show while a recording runs. */
   testSpeechDevices: () => call<SpeechDevice>('test_speech_devices'),
   status: () => call<RecordingStatus>('get_recording_status'),
+  /** `true` flashes the app's taskbar button until it comes to the front (on macOS, bounces its Dock icon once); `false` stops the flash. */
+  attention: (on: boolean) => call<void>('request_attention', { on }),
   start: (projectId: string|null, name: string|null, sourceId: string, microphoneId: string | null, systemAudio: boolean, muted: boolean) => call<Session>('start_recording', { projectId, name, sourceId, microphoneId, systemAudio, muted }),
   stop: () => call<Session>('stop_recording'),
   /** Continue a ready session as a new take of any source, with its own video. A null microphone records without one, as in `start`. */

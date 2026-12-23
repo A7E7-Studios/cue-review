@@ -43,7 +43,7 @@ export interface RecordingDockViewProps extends RecordingDockProps {
  * It stays on one row: as its slot narrows, workspace.css drops the source and Stop labels to
  * icons (their names stay as visually hidden text), then the microphone's name, then the meter.
  * Stop is always shown. The take shows only in the timer's name and the transcript's divider: the
- * dock keeps one width from take to take, and muting keeps it too. While a device source is off USB
+ * dock keeps one width from take to take, and muting keeps it too. While a device source is lost
  * the source reads "Reconnecting to Quest 3…" in the warning tone, with the refresh icon, and drops
  * to that icon in the same steps; a status, there from the start so it is announced, says it too.
  */

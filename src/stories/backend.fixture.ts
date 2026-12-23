@@ -4,7 +4,7 @@ import { date, previewImage, sections, sessions, SPEECH_LANGUAGES, takeTwoLiveTr
 const sampleVideo = new URL('./sample-capture.webm', import.meta.url).href;
 // 'takes' opens the library session with two takes; 'recording-take' records its take 2.
 // 'window-closed': the window listed as Design review has closed, so Record more refuses it.
-export type Scenario = 'fresh' | 'recording' | 'processing' | 'unavailable' | 'setup' | 'takes' | 'recording-take' | 'window-closed' | 'camera-sources' | 'camera-blocked' | 'camera-no-frame' | 'camera-no-viewer';
+export type Scenario = 'fresh' | 'recording' | 'video-lost' | 'processing' | 'unavailable' | 'setup' | 'takes' | 'recording-take' | 'window-closed' | 'camera-sources' | 'camera-blocked' | 'camera-no-frame' | 'camera-no-viewer';
 let projects: Project[] = [];
 let recordings: Session[] = [];
 let markers: Marker[] = [];
@@ -135,6 +135,11 @@ export function configureScenario(next: Scenario) {
     recordings[0] = { ...recordings[0], status: next, sourceId: 'monitor:1', microphoneId: 'microphone' };
     status = { state: next, sessionId: 'library', elapsedMs: 8200, audioLevel: 0.0126, liveTranscript: clone(transcript) };
   }
+  // A Quest recording whose video has been lost since 08:52.
+  if (next === 'video-lost') {
+    recordings[0] = { ...recordings[0], status: 'recording', sourceId: 'quest', microphoneId: 'microphone' };
+    status = { state: 'recording', sessionId: 'library', elapsedMs: 538_000, audioLevel: 0.0126, liveTranscript: clone(transcript), device: 'reconnecting', deviceLostAtMs: 532_400 };
+  }
   // The two-take session plays a still of the mocks' recorded screen (videoUrl passes paths through).
   if (next === 'takes' || next === 'recording-take' || next === 'window-closed') recordings[0] = { ...clone(twoTakeSession), videoPath: sampleVideo };
   if (next === 'recording-take') {
@@ -163,6 +168,7 @@ export const backend = {
   },
   markers: async () => clone(markers),
   status: async () => clone(status),
+  attention: async () => {},
   sources: async (): Promise<CaptureSource[]> => scenario.startsWith('camera-') ? [
     { id: 'avfoundation:0', name: 'FaceTime HD Camera', kind: 'camera', available: true },
     { id: 'quest', name: 'Quest 3', kind: 'quest', available: true },

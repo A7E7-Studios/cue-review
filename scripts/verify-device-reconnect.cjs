@@ -1,6 +1,7 @@
 // Attended: records an authorized Android or Quest device in an owned, isolated desktop app while a
 // person pulls its USB cable and plugs it back in. Records the device and the default microphone,
-// and plays the app's drop and return sounds through the PC's speakers.
+// and plays the app's drop and return sounds, and its alarm once the cable stays out past 3 s,
+// through the PC's speakers.
 // CUEREVIEW_TEST_DEVICE=<adb serial> node scripts/verify-device-reconnect.cjs [--manual]
 // Controls are found by the accessible names in src/workspace/types.ts (NAMES).
 const { chromium } = require('playwright');
@@ -73,14 +74,17 @@ function toneScore(track, ms, tones) {
 }
 /**
  * What `toneScore` finds where no sound played: the highest score of each tone over 2 s stretches of the track that lie
- * at least 3 s from every change. The best of many windows is well above 1 on noise alone, so only a score clearly above
+ * at least 3 s from every change and while the device is there, since the alarm sounds while it is gone. The best of many windows is well above 1 on noise alone, so only a score clearly above
  * this one shows that the sound was heard.
  */
 function controlScore(track, changes, tones) {
   const end = track.samples.length / track.rate * 1000;
   const best = tones.map(() => null);
   for (let ms = 500; ms + 2000 < end; ms += 1000) {
-    if (changes.some(change => ms + 2000 > change - 3000 && ms < change + 3000)) continue;
+    if (changes.some(({ device, elapsedMs }, index) => {
+      const until = device === 'reconnecting' ? changes[index + 1]?.elapsedMs ?? Infinity : elapsedMs;
+      return ms + 2000 > elapsedMs - 3000 && ms < until + 3000;
+    })) continue;
     toneScore(track, ms, tones).forEach((score, index) => { best[index] = Math.max(best[index] ?? 0, score); });
   }
   return best;
@@ -135,7 +139,7 @@ function brightest(video, seconds) {
       await page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ timeout: 30000 });
     }
     result.sessionId = (await invoke('get_recording_status')).sessionId;
-    say(MANUAL ? 'Recording started.' : 'RECORDING. Pull the device\'s USB cable now.');
+    say(MANUAL ? 'Recording started.' : 'RECORDING. Pull the device\'s USB cable now, and keep it out at least 5 s.');
     // Follows the device until the take stops (manual) or until it has dropped, come back and stayed for AFTER_RETURN_MS.
     let last = 'connected', shotWhileGone = false, stopAt = null, ended = false, previewBack = Promise.resolve();
     const began = Date.now();
@@ -171,6 +175,18 @@ function brightest(video, seconds) {
           if (!MANUAL) say(`Device recorded again. Recording ${AFTER_RETURN_MS / 1000} s more, then Stop.`);
         }
       }
+      // The alarm banner over the preview, 3 s after the drop if the device is not back by then.
+      const gone = last === 'reconnecting' && result.timeline.findLast(item => item.device);
+      if (gone && gone.alarmAfterMs === undefined) {
+        const banner = page.getByRole('alert').filter({ hasText: /video lost/ });
+        if (await banner.isVisible()) {
+          gone.alarmAfterMs = status.elapsedMs - gone.elapsedMs;
+          gone.lostAtMs = status.deviceLostAtMs;
+          gone.banner = (await banner.innerText()).replace(/\s+/g, ' ');
+          say(`Alarm banner ${(gone.alarmAfterMs / 1000).toFixed(1)} s after the drop: ${gone.banner}`);
+          if (!fs.existsSync(path.join(output, 'video-lost.png'))) await page.screenshot({ path: path.join(output, 'video-lost.png') });
+        }
+      }
       if (status.error) result.timeline.push({ error: status.error, elapsedMs: status.elapsedMs });
       if (!MANUAL && stopAt !== null && Date.now() >= stopAt) {
         await page.getByRole('button', { name: 'Stop', exact: true }).click();
@@ -198,6 +214,16 @@ function brightest(video, seconds) {
     // A return too short to record a frame leaves one gap for two drops.
     const gaps = session.deviceGaps?.length ?? 0;
     assert(drops ? gaps >= 1 && gaps <= drops : !gaps, `Expected a gap for each of ${drops} drop(s): ${JSON.stringify(session.deviceGaps)}`);
+    // Every drop that lasted past 4.5 s raised the alarm banner by then; a shorter one need not.
+    const devices = result.timeline.filter(item => item.device);
+    result.checks.alarms = devices.flatMap((item, index) => {
+      const back = devices[index + 1];
+      if (item.device !== 'reconnecting' || !back) return [];
+      return [{ goneMs: back.elapsedMs - item.elapsedMs, alarmAfterMs: item.alarmAfterMs, lostAtMs: item.lostAtMs, banner: item.banner }];
+    });
+    for (const alarm of result.checks.alarms) {
+      if (alarm.goneMs >= 4500) assert(alarm.alarmAfterMs !== undefined && alarm.alarmAfterMs < 4500, `No alarm banner within 4.5 s of a drop: ${JSON.stringify(alarm)}`);
+    }
     const timing = JSON.parse(fs.readFileSync(path.join(session.folderPath, 'capture-timing.json'), 'utf8'));
     result.checks.timing = timing;
     const video = session.videoPath;
@@ -219,8 +245,9 @@ function brightest(video, seconds) {
       const changes = result.timeline.filter(item => item.device);
       result.checks.sounds = {
         changes: changes.map(item => {
-          const tones = item.device === 'reconnecting' ? [659.25, 440] : [523.25, 783.99];
-          return { device: item.device, elapsedMs: item.elapsedMs, score: toneScore(track, item.elapsedMs - 500, tones), control: controlScore(track, changes.map(change => change.elapsedMs), tones) };
+          // The returned sound's second tone, G5, is the alarm's too, so only its first tells the two apart.
+          const tones = item.device === 'reconnecting' ? [659.25, 440] : [523.25];
+          return { device: item.device, elapsedMs: item.elapsedMs, score: toneScore(track, item.elapsedMs - 500, tones), control: controlScore(track, changes, tones) };
         }),
         note: 'Heard only through speakers the microphone picks up; a score that is not clearly above its control is inconclusive, not a failure.',
       };
