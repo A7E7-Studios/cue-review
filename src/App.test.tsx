@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import App from './App';
 import type { AppProps } from './App';
 import type { CaptureSource, LanguageModel, Microphone, Project, RecordingStatus, Session, SetupStatus, SpeechDevice, Transcript } from './backend';
+import { DEVICE_LINK_TONES } from './app/deviceLinkSounds';
 import { WINDOW_CLOSED } from './stories/fixtures';
 import { NAMES, RETIRED_NAMES } from './workspace/types';
 
@@ -2080,6 +2081,44 @@ describe('local setup recovery and request races', () => {
     await user.click(screen.getByRole('button', { name: NAMES.retryPreview }));
     expect(await screen.findByRole('img', { name: 'Live preview of Display 1' })).toHaveAttribute('src', 'http://127.0.0.1:9999/live?view=4');
     expect(backend.preview).toHaveBeenCalledTimes(2);
+  });
+  it('starts the preview again once a dropped device is recorded again', async () => {
+    // The tones the PC plays, by frequency.
+    const tones: number[] = [];
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    vi.stubGlobal('AudioContext', class {
+      currentTime = 0; state = 'running'; destination = {};
+      async close() {}
+      createOscillator() { return { type: 'sine', frequency: { setValueAtTime: (frequency: number) => { tones.push(frequency); } }, connect() {}, start() {}, stop() {} }; }
+      createGain() { return { gain: { setValueAtTime() {}, linearRampToValueAtTime() {} }, connect() {} }; }
+    });
+    const user = await ready(); await user.click(screen.getByRole('button', { name: 'Display 1' })); await chooseSource(user, 'Quest USB');
+    await screen.findByRole('img', { name: 'Live preview of Quest USB' });
+    await user.click(screen.getByRole('button', { name: NAMES.record })); await screen.findByRole('button', { name: NAMES.stop });
+    status = { ...status, device: 'connected' }; await poll();
+    expect(tones).toEqual([]);
+    const started = backend.preview.mock.calls.length;
+    // The device drops: its preview stream ends with it.
+    status = { ...status, device: 'reconnecting' };
+    act(() => backend.preview.mock.calls[started - 1][2]('Preview stream ended. Check that the source is connected and available.'));
+    await poll();
+    await screen.findByText(/Preview stream ended/);
+    expect(backend.preview).toHaveBeenCalledTimes(started);
+    const dock = within(screen.getByRole('group', { name: NAMES.recordingControls }));
+    expect(dock.getByRole('button', { name: 'Reconnecting to Quest USB…' })).toBeDisabled();
+    expect(tones).toEqual(DEVICE_LINK_TONES.lost);
+    status = { ...status, device: 'connected' }; await poll();
+    expect(tones).toEqual([...DEVICE_LINK_TONES.lost, ...DEVICE_LINK_TONES.reconnected]);
+    expect(dock.getByRole('button', { name: 'Quest USB' })).toBeDisabled();
+    expect(dock.queryByText(/Reconnecting to/)).not.toBeInTheDocument();
+    expect(await screen.findByRole('img', { name: 'Live preview of Quest USB' })).toBeVisible();
+    expect(backend.preview).toHaveBeenCalledTimes(started + 1);
+    expect(screen.queryByText(/Preview stream ended/)).not.toBeInTheDocument();
+  });
+  it('notes the device video an opened session is missing', async () => {
+    sessions = [{ ...newSession(), durationMs: 60000, deviceGaps: [{ startMs: 5000, endMs: 14000 }, { startMs: 30000, endMs: 33000 }] }];
+    await review();
+    expect(screen.getByText('12 s of device video missing')).toBeVisible();
   });
   it('does not let an old session response replace a newly prepared recording', async () => {
     let resolveOld!: (value: Session) => void; backend.session.mockImplementationOnce(() => new Promise<Session>(resolve => { resolveOld = resolve; }));

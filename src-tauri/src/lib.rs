@@ -3,6 +3,7 @@ pub mod capture;
 pub mod cli;
 pub mod cursor;
 pub mod deps;
+pub(crate) mod device_link;
 pub mod echo;
 pub mod models;
 pub mod preview;
@@ -1096,9 +1097,11 @@ fn stop_first(job: ProcessingJob, mut active: capture::ActiveCapture) -> Result<
     let stopped = active.stop();
     let elapsed = active.elapsed_ms();
     let mut failure = None;
+    let gaps = DeviceGap::on_timeline(active.device_gaps(), 0);
     let saved = s.store.update_session(&id, |session| {
         session.duration_ms = elapsed;
         session.status = "processing".into();
+        session.device_gaps.extend(gaps);
         // A source/device failure may still leave a completely usable final video.
         let video = attach_finished_video(&s.store, session);
         if let Err(error) = stopped.and(video) {
@@ -1145,7 +1148,7 @@ fn stop_take(
     let id = job.id.clone();
     let _ = takes::mark_finalizing(&s.store, &id, take.index, active.elapsed_ms());
     let stopped = active.stop();
-    match takes::finish_capture(&s.store, &id, take.index, stopped) {
+    match takes::finish_capture(&s.store, &id, take.index, stopped, active.device_gaps()) {
         Ok(session) => {
             std::thread::Builder::new()
                 .name("take".into())
@@ -1376,6 +1379,7 @@ async fn get_recording_status(s: CmdState<'_>) -> Result<RecordingStatus, String
                 take_index: runtime.active_take.map(|take| take.index),
                 take_offset_ms: runtime.active_take.map(|take| take.offset_ms),
                 transcript_revision: runtime.refined,
+                device: active.device_link().map(str::to_owned),
             });
         }
         Ok(idle_status(&runtime))
@@ -1398,6 +1402,7 @@ fn idle_status(runtime: &Runtime) -> RecordingStatus {
         take_index: runtime.processing_take.map(|take| take.index),
         take_offset_ms: runtime.processing_take.map(|take| take.offset_ms),
         transcript_revision: runtime.refined,
+        device: None,
     }
 }
 pub fn run() {
