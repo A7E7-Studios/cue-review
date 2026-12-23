@@ -32,11 +32,12 @@ out at the end. This Quest dropped 35 times that day behind a dock, so drops are
 
 ## Review
 
-With the headset, recording a Quest with a microphone: pull the USB cable and plug it back in a few
-seconds later. You hear the falling and then the rising sound, and the take goes on. At the desk: the
-dock says it is reconnecting, the live preview returns, the missing time plays black with sound in
-step on both sides, and the session is ready and says how many seconds are missing. A reconnect also
-works after the ADB server stopped.
+With the headset, recording a Quest with a microphone and with Include device audio on: pull the USB
+cable and plug it back in a few seconds later. You hear the falling and then the rising sound, and
+the take goes on. At the desk: the dock says it is reconnecting, the live preview returns, the
+missing time plays black with the Quest's own sound in step on both sides, and the session is ready
+and says how many seconds are missing. Then run `adb kill-server` while a take records the device:
+it is recorded again into the same take.
 
 ## Settled questions
 
