@@ -2,7 +2,6 @@
 title: List a connected device while adb starts its server
 capabilities:
   - capture/device-discovery
-review: unreviewed
 ---
 # List a connected device while adb starts its server
 
@@ -25,6 +24,13 @@ until the server ended, that is, indefinitely.
 - The app and `cue` keep their standard handles from the processes their children start, so the
   ADB server no longer holds `cue`'s output: scenario "An agent lists sources while no ADB server
   runs".
+
+## Review
+
+At the desk, with an authorized Quest or Android phone on USB and no ADB server running: the source
+picker lists the device as available once the first listing ends, and it stays listed on refresh.
+`cue sources` read through a pipe ends by itself, and the ADB server keeps running. Stopping the ADB
+server ends any device recording, so do it only when none runs.
 
 ## Settled questions
 

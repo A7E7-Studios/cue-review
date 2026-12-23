@@ -2,7 +2,6 @@
 title: Keep a picker's help in its choice's row
 capabilities:
   - workspace/recording-dock
-review: unreviewed
 ---
 # Keep a picker's help in its choice's row
 
@@ -19,10 +18,9 @@ it, which scrolled the list back to the top. In a 900×650 window the picker ope
 row below the list's edge, and a scroll with the mouse wheel snapped straight back, so the list
 could not be scrolled at all.
 
-- Evidence: `evidence/owner-help-over-webcam.png`, the owner's screenshot of 0.3.0;
-  `evidence/before-help-under-next-source.png` (520×320, dark: the help reads as the webcam's) and
-  `evidence/before-chosen-row-out-of-view.png` (900×650), Storybook renders of the same picker
-  before this change.
+- Evidence: the owner's screenshot of 0.3.0, the help lying over the webcam's name; the same picker
+  rendered in Storybook before this change, at 520×320 dark, where the help reads as the webcam's,
+  and at 900×650, where the chosen row is out of view.
 
 ## What changes
 
@@ -37,8 +35,13 @@ could not be scrolled at all.
   is gone".
 - The row's check stays beside the name rather than halfway down the help.
 
-Looks: `look/source-picker-minimum-window.png` (640×480), `look/source-picker-compact-dark.png`
-(520×320, dark), and the spec's look for the first scenario (900×650).
+## Review
+
+At the desk, with no Android device connected: choose "Android / Quest — waiting for device" and
+open the source picker, at 900×650 and at 640×480, in the light and the dark theme.
+The help sits in that source's own row, which is in view, the next source's name is readable, and
+the list scrolls with the wheel and stays. The microphone picker does the same for a microphone that
+is gone.
 
 ## Settled questions
 

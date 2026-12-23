@@ -1,15 +1,17 @@
 ---
 title: Device discovery
+review: unreviewed
 code:
   - src-tauri/src/capture.rs
   - src-tauri/src/deps.rs
 ---
 # Device discovery
 
-## Purpose
+## Summary
 
 The source picker lists the Android phones and Quest headsets connected over USB with USB debugging
-on, so a reviewer can record one.
+on, so you can record one. You meet it whenever you choose what to record, also when listing has to
+start the Android Debug Bridge first.
 
 ## Requirements
 
@@ -26,7 +28,6 @@ listing that gave up on it would show the device as missing on every refresh.
 - **AND** the ADB server is still running for the next refresh
 - **PROOF** test: src-tauri/src/capture.rs::tests::lists_a_device_while_adb_starts_its_server
 - **PROOF** test: src-tauri/src/capture.rs::tests::actual_device_is_listed_while_adb_starts_its_server
-- **PROOF** desk: open
 
 ### Requirement: The ADB server does not hold the output of `cue`
 The app and `cue` SHALL keep the ADB server they start from holding their standard output, because
@@ -39,4 +40,3 @@ its output until the server ended.
 - **THEN** the output ends when `cue sources` ends
 - **AND** the ADB server it started keeps running
 - **PROOF** test: src-tauri/src/deps.rs::tests::a_process_a_tool_starts_does_not_hold_our_output_open
-- **PROOF** desk: open

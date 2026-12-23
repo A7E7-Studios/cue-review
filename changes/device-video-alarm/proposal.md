@@ -2,7 +2,6 @@
 title: Sound an alarm while a device recording has no video
 capabilities:
   - capture/device-reconnect
-review: unreviewed
 ---
 # Sound an alarm while a device recording has no video
 
@@ -28,6 +27,14 @@ sleeping headset, a stalled stream) records a frozen frame with no signal at all
   recorded again, as after a drop, black in between, and the alarm starts at once. Scenario: The
   Quest stops sending frames. A phone is not judged by its frames. Scenario: A phone rests on one
   screen.
+
+## Review
+
+With the headset: leave the USB cable out for more than 3 s, and let the Quest stop sending frames
+(asleep) for more than 5 s. The alarm is loud enough to hear and ends when the video is back. At the
+desk: the red banner says since when the video is lost, the taskbar button flashes while another
+window is in front, also with CueReview minimized for more than 5 minutes, Dismiss silences both
+until the next loss while the banner stays, and a phone resting on one screen raises no alarm.
 
 ## Settled questions
 
