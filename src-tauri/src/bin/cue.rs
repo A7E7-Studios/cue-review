@@ -2,7 +2,7 @@ use cuereview_lib::{
     agent, capture,
     cli::{self, Command, TranscriptFormat},
     cursor, deps,
-    models::CaptureConfig,
+    models::{CaptureConfig, DeviceGap},
     store::{data_root, Store},
     takes, transcribe,
 };
@@ -125,6 +125,7 @@ fn execute(store: &Store, command: Command) -> Result<(), String> {
                 std::thread::sleep(Duration::from_secs(seconds));
                 let stopped = active.stop();
                 session.duration_ms = active.elapsed_ms();
+                session.device_gaps = DeviceGap::on_timeline(active.device_gaps(), 0);
                 // Source loss may report an error after successfully finalizing usable video.
                 let video = cuereview_lib::attach_finished_video(store, &mut session);
                 stopped.and(video)?;
