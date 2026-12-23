@@ -5,6 +5,7 @@ capabilities:
   - capture/audio-tracks
   - capture/camera-capture
   - capture/device-discovery
+  - capture/device-reconnect
   - capture/macos-permissions
   - capture/record-more
   - capture/recording-startup
@@ -37,13 +38,13 @@ The new gate refuses the old config and formats, so every spec and change folder
 ## What changes
 
 - **Every spec** starts `review: unreviewed`. `## Purpose` becomes `## Summary`, rewritten to say
-  when you meet the feature. The 107 `desk: open` PROOF lines go: none held a pass or a fail, and
-  the owner's review of the feature takes their place. Three statements that ran past one sentence
-  become one, saying the same: "Speech is transcribed while recording, so Stop leaves little to
-  do", "Each take is transcribed in its own language with that language's model" and
-  "Transcription uses a share of the processor that fits the job". No requirement or scenario
+  when you meet the feature. The 118 `desk: open` and `headset: open` PROOF lines go: none held a
+  pass or a fail, and the owner's review of the feature takes their place. Three statements that ran
+  past one sentence become one, saying the same: "Speech is transcribed while recording, so Stop
+  leaves little to do", "Each take is transcribed in its own language with that language's model"
+  and "Transcription uses a share of the processor that fits the job". No requirement or scenario
   changes otherwise; every scenario already had one WHEN and one THEN.
-- **The pictures go**: the 51 under the specs' `look/` folders and the 255 under the change
+- **The pictures go**: the 53 under the specs' `look/` folders and the 255 under the change
   folders' `look/` and `evidence/`, with the Git LFS rules kept only for them. They stay in git
   history. A feature with a visual side gets a board when the design skill next draws it.
 - **Every change folder** loses its `review` and `follow-ups` keys and gains a `## Review` section
@@ -56,7 +57,7 @@ The new gate refuses the old config and formats, so every spec and change folder
 ## Review
 
 At the desk. Reading needs no build: open the Solution map (`node
-tools/solution-map/solution-map.mjs`), where all 21 features wait for you, and read each Summary:
+tools/solution-map/solution-map.mjs`), where all 22 features wait for you, and read each Summary:
 does it say what the feature does and when you meet it? The three one-sentence statements should say
 what the statements they replace said. A verdict counts only on a build that contains this change's
 merge commit, since this folder names every feature; the app behaves as before it. Each feature's
